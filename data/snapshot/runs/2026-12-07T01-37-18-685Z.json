@@ -1,0 +1,125 @@
+{
+  "at": "2026-12-07T03:35:26.222Z",
+  "range": {
+    "from": "2026-11-23",
+    "to": "2026-12-06"
+  },
+  "days": 14,
+  "rowsAdded": 20006,
+  "rowsTotal": 20006,
+  "bytes": 24506277,
+  "costMatchRate": 0.682,
+  "failedShopCalls": 0,
+  "warnings": [],
+  "mcpCalls": 2256,
+  "durationMs": 7088282,
+  "currency": "USD",
+  "report": {
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "zeroFiltered": 632692,
+    "costMatchRate": 0.6816954913525942,
+    "negativeShare": 0.43736878936319107,
+    "reconciliations": [
+      {
+        "date": "2026-11-23",
+        "expectedGrossProfit": 2097.46,
+        "actualGrossProfit": 2097.3599999999847,
+        "expectedAmount": 26422.95,
+        "actualAmount": 28782.59000000004
+      },
+      {
+        "date": "2026-11-24",
+        "expectedGrossProfit": 1382.7,
+        "actualGrossProfit": 1382.6800000000096,
+        "expectedAmount": 24940.48,
+        "actualAmount": 27236.340000000037
+      },
+      {
+        "date": "2026-11-25",
+        "expectedGrossProfit": 1782.52,
+        "actualGrossProfit": 1782.3500000000104,
+        "expectedAmount": 23168.51,
+        "actualAmount": 25352.58000000002
+      },
+      {
+        "date": "2026-11-26",
+        "expectedGrossProfit": 1981.85,
+        "actualGrossProfit": 1981.930000000002,
+        "expectedAmount": 23273.8,
+        "actualAmount": 25532.700000000037
+      },
+      {
+        "date": "2026-11-27",
+        "expectedGrossProfit": 4804.12,
+        "actualGrossProfit": 4804.179999999969,
+        "expectedAmount": 35131.12,
+        "actualAmount": 38133.67999999995
+      },
+      {
+        "date": "2026-11-28",
+        "expectedGrossProfit": 2553.61,
+        "actualGrossProfit": 2553.6299999999887,
+        "expectedAmount": 27175.39,
+        "actualAmount": 29625.21000000005
+      },
+      {
+        "date": "2026-11-29",
+        "expectedGrossProfit": 3463.24,
+        "actualGrossProfit": 3463.0699999999774,
+        "expectedAmount": 31994.03,
+        "actualAmount": 34886.870000000046
+      },
+      {
+        "date": "2026-11-30",
+        "expectedGrossProfit": 4989.56,
+        "actualGrossProfit": 4989.53999999997,
+        "expectedAmount": 34572.15,
+        "actualAmount": 37258.09000000001
+      },
+      {
+        "date": "2026-12-01",
+        "expectedGrossProfit": 2422.42,
+        "actualGrossProfit": 2422.4599999999996,
+        "expectedAmount": 22108.67,
+        "actualAmount": 24148.190000000017
+      },
+      {
+        "date": "2026-12-02",
+        "expectedGrossProfit": 2997.68,
+        "actualGrossProfit": 2997.710000000003,
+        "expectedAmount": 22564.14,
+        "actualAmount": 24441.250000000025
+      },
+      {
+        "date": "2026-12-03",
+        "expectedGrossProfit": 2362.39,
+        "actualGrossProfit": 2362.4800000000023,
+        "expectedAmount": 22915.99,
+        "actualAmount": 24690.58000000006
+      },
+      {
+        "date": "2026-12-04",
+        "expectedGrossProfit": 3787.89,
+        "actualGrossProfit": 3787.8100000000004,
+        "expectedAmount": 24032.53,
+        "actualAmount": 25803.350000000042
+      },
+      {
+        "date": "2026-12-05",
+        "expectedGrossProfit": 3350.13,
+        "actualGrossProfit": 3350.0100000000043,
+        "expectedAmount": 24823.78,
+        "actualAmount": 26685.460000000043
+      },
+      {
+        "date": "2026-12-06",
+        "expectedGrossProfit": 5601.22,
+        "actualGrossProfit": 5601.270000000004,
+        "expectedAmount": 27708.86,
+        "actualAmount": 30452.030000000035
+      }
+    ]
+  }
+}
