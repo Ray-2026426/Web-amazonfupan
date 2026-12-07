@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Boxes, PackageCheck, PackageX } from 'lucide-react';
 import type { DataRow } from '../types';
-import { amazonImageUrl, formatNumber } from '../utils';
+import { resolveProductImage, formatNumber, type ProductImageLookup } from '../utils';
 import { ImageLightbox, ProductImageThumb } from './ProductImageThumb';
 import { DataTable } from './DataTable';
 
 interface StockHealthProps {
     rows: DataRow[];
+    imageLookup?: ProductImageLookup;
     /** 点 ASIN 时聚焦到该实体（全站过滤 + 面包屑） */
     onFocusAsin?: (asin: string) => void;
 }
@@ -37,7 +38,7 @@ const BUCKETS: Record<Bucket, { label: string; chip: string; dot: string; hint: 
     over: { label: '积压', chip: 'bg-slate-100 text-slate-600 ring-slate-200', dot: 'bg-slate-400', hint: '90 天以上' },
 };
 
-export const StockHealth: React.FC<StockHealthProps> = ({ rows, onFocusAsin }) => {
+export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onFocusAsin }) => {
     const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
     const { list, counts, maxDate } = useMemo(() => {
         if (rows.length === 0) return { list: [] as StockRow[], counts: { risk: 0, warn: 0, ok: 0, over: 0 }, maxDate: '' };
@@ -133,10 +134,9 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, onFocusAsin }) =
                             width: '34%',
                             render: row => (
                                 <div className="flex items-center gap-2">
-                                    {(() => {
-                                        const imageUrl = amazonImageUrl(row.asin);
-                                        return imageUrl ? <ProductImageThumb url={imageUrl} onEnlarge={setLightboxUrl} /> : null;
-                                    })()}
+                                    <ProductImageThumb asin={row.asin} label={row.name || row.asin}
+                                        url={resolveProductImage(imageLookup, { asin: row.asin, productName: row.name })}
+                                        onEnlarge={setLightboxUrl} />
                                     <div className="min-w-0">
                                         <button
                                             type="button"

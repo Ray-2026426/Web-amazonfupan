@@ -1,23 +1,22 @@
 
-import React, { useState, useMemo, useEffect, useRef, useDeferredValue, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useDeferredValue, useCallback, Suspense } from 'react';
 import { ActionItem, BusinessIssue, DataRow, TargetRow, FilterState, InventoryRow, RefundRow, ReviewRow, SearchTermRow, ProductImageRow, FilterSnapshot, DataCoverage, AppMeta, PeriodMode } from './types';
 import { 
   calculatePeriodDates, 
   filterData, 
   aggregateData, 
-  aggregatedFromCloud,
-  getTargetForSelection, 
   analyzeDataCompleteness, 
   filterInventoryData, 
   aggregateInventoryData, 
   cloudInventoryToRows,
   enrichTargetData, 
-  getPacingRatio,
-  getWeeklyAllocatedTarget,
+  getPeriodProgress,
+  targetMatchesFilters,
+  rowWithinPeriod,
+  hasPeriodCoverage,
   getDailyAllocatedTarget,
   applyFbaFeeCorrection,
   analyzeTargetCompleteness,
-  getISOWeekDateRange,
   formatDate,
   getCurrentWeekInfo,
   buildProductImageLookup,
@@ -33,7 +32,8 @@ import { getImageUploadState, resetImageUpload, subscribeImageUpload } from './c
 import { LoadingSkeleton } from './components/LoadingSkeleton';
 import { buildViewLink, hasViewInUrl, readViewFromUrl, syncViewToUrl } from './components/viewUrl';
 import { InventoryTable } from './components/InventoryTable';
-import { DataUploadModal, type DataUploadResult } from './components/DataUploadModal';
+import type { DataUploadResult } from './components/DataUploadModal';
+const DataUploadModal = lazyWithRetry(() => import('./components/DataUploadModal').then(m => ({ default: m.DataUploadModal })));
 import { resetTrendChartMetricsSelection } from './components/trendSelection';
 import { UploadSlots, listMissingOptionalSlots } from './uploadFileClassifier';
 const DetailAnalysisModal = lazyWithRetry(() => import('./components/DetailAnalysisModal').then(m => ({default: m.DetailAnalysisModal})));
@@ -45,21 +45,19 @@ const ChatBot = lazyWithRetry(() => import('./components/ChatBot').then(m => ({d
 import { AppSettingsButton } from './components/AppSettingsButton';
 const CloudAdminPanel = lazyWithRetry(() => import('./components/CloudAdminPanel').then(m => ({ default: m.CloudAdminPanel })));
 /** 含 recharts，懒加载避免拖大首屏包体 */
-const ProfitWaterfall = lazyWithRetry(() => import('./components/ProfitWaterfall').then(m => ({ default: m.ProfitWaterfall })));
-const StockHealth = lazyWithRetry(() => import('./components/StockHealth').then(m => ({ default: m.StockHealth })));
 import { BusinessCommandCenter } from './components/BusinessCommandCenter';
 import { AnomalyRadar } from './components/AnomalyRadar';
-import { MetricMatrix } from './components/MetricMatrix';
 import { InventoryDecision } from './components/InventoryDecision';
+import { DiagnoseWorkbench } from './components/DiagnoseWorkbench';
 import { buildRadarReport } from './utils/diagnosticRadar';
-import { parseMonthlyPerformance, parseWeeklyPerformance, parseTargetData, parseInventoryData, parseRefundData, parseReviewData, parseProductImageData } from './dataLoader';
 import { FileSpreadsheet, CalendarDays, Database, LayoutDashboard, Menu, X, Sparkles, Search } from 'lucide-react';
 import { saveToDB, loadFromDB, replaceImportedData } from './db';
 import { DEFAULT_BUSINESS_RULES, generateBusinessIssues, updateActionForIssue } from './utils/businessRules';
-import { CLOUD_ENABLED, clearCloudToken, fetchCloudAggregate, fetchCloudFreshness, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken, type CloudAggregate } from './cloudData';
+import { CLOUD_ENABLED, clearCloudToken, fetchCloudFreshness, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken } from './cloudData';
 
 const DEFAULT_DATA_START = '2025-01-01';
 /** 稳定的空数组：避免每次渲染都造新引用，导致下游 useMemo 全部失效重算 */
+const EMPTY_TARGETS: TargetRow[] = [];
 const EMPTY_ROWS: DataRow[] = [];
 /** 记住上次的粒度，刷新后不用重新点一次；第一次进来默认日度（看最新一天） */
 const PERIOD_MODE_KEY = 'amazon-dashboard-period-mode';
@@ -181,7 +179,7 @@ const App: React.FC = () => {
    * 默认进站视图：日度 + 昨天 + 全选（不带任何维度筛选）。
    * 只有地址栏带了视图参数（分享链接）时才按链接还原——否则一律干净进入。
    */
-  const [filters, setFilters] = useState<FilterState>(() => {
+  const [filters, setFilterState] = useState<FilterState>(() => {
       if (hasViewInUrl()) {
           const view = readViewFromUrl();
           return {
@@ -194,11 +192,24 @@ const App: React.FC = () => {
       const yesterday = formatDate(new Date(Date.now() - 86400000));
       return { ...initialFilters, startDate: yesterday, endDate: yesterday };
   });
+  const initialSelection = useRef(filters);
+  const selectionEdited = useRef(false);
+  const setFilters = useCallback<React.Dispatch<React.SetStateAction<FilterState>>>(value => {
+      selectionEdited.current = true;
+      setFilterState(value);
+  }, []);
   const [dataStartDate, setDataStartDate] = useState(DEFAULT_DATA_START);
   const [dataEndDate, setDataEndDate] = useState('');
   const [lastImportedAt, setLastImportedAt] = useState<number | undefined>();
   /** 时间粒度：日 / 周 / 月。进站默认日度（分享链接带了粒度才用它） */
-  const [periodMode, setPeriodMode] = useState<PeriodMode>(() => readViewFromUrl().mode || 'day');
+  const [periodMode, setPeriodModeState] = useState<PeriodMode>(() => readViewFromUrl().mode || 'day');
+  const setPeriodMode = useCallback((mode: PeriodMode) => {
+      selectionEdited.current = true;
+      setPeriodModeState(mode);
+  }, []);
+  useEffect(() => {
+      if (selectionEdited.current) syncViewToUrl(periodMode, filters);
+  }, [periodMode, filters]);
   /** 聚焦路径：点 ASIN / 店铺等实体后，全站按它过滤，顶部面包屑逐级退出 */
   const [focusPath, setFocusPath] = useState<{ field: keyof FilterState; value: string; label: string }[]>([]);
   /** 维度筛选签名：用于判断「缓存/聚合结果」是否还对应当前筛选 */
@@ -252,8 +263,8 @@ const App: React.FC = () => {
   const [showCloudAdmin, setShowCloudAdmin] = useState(false);
   const [cloudRows, setCloudRows] = useState<DataRow[]>([]);
   /** 服务端聚合结果（KPI 首屏用）：{ key, current, last, year } */
-  const [cloudAgg, setCloudAgg] = useState<{ key: string; current: CloudAggregate; last: CloudAggregate | null; year: CloudAggregate | null } | null>(null);
   const [cloudRowsRange, setCloudRowsRange] = useState('');
+  const [cloudTargetRange, setCloudTargetRange] = useState('');
 
   /**
    * 图片对照表。父体本身没有图，所以额外传入业绩明细，
@@ -272,80 +283,39 @@ const App: React.FC = () => {
   /** 最近一次成功同步的时间，同样收在设置面板 */
   const [cloudLastSync, setCloudLastSync] = useState('');
 
-  /**
-   * 「跟随云端最新数据日」只对**没有指定日期**的分享链接生效。
-   * 之前写成「有 URL 就覆盖」，会把链接里指定的历史日期冲掉——这是个真 bug。
-   */
-  const snappedToLatest = useRef(false);
   useEffect(() => {
-    if (snappedToLatest.current || periodMode !== 'day') return;
     const view = readViewFromUrl();
-    if (!view.mode && !view.from && !view.to) return; // 不是分享链接
-    if (view.from || view.to) return;                 // 链接已指定日期，保持不动
-    const latest = cloudCutoff || dataEndDate;
-    if (!latest) return;
-    snappedToLatest.current = true;
-    setFilters(prev => (prev.startDate === latest && prev.endDate === latest ? prev : { ...prev, startDate: latest, endDate: latest }));
-  }, [cloudCutoff, dataEndDate, periodMode]);
+    if (selectionEdited.current || view.from || view.to || !cloudCutoff) return;
+    setFilterState(prev => prev === initialSelection.current && (view.mode === "day" || prev.startDate > cloudCutoff)
+      ? { ...prev, startDate: cloudCutoff, endDate: cloudCutoff }
+      : prev);
+  }, [cloudCutoff]);
 
-  /**
-   * 默认进站落在「昨天」，但云端同步有延迟（每天首批数据约 13:30 才到），
-   * 这时昨天往往还没有数据 —— 页面会空着，而趋势图用的是长历史、照样有点，
-   * 看起来就像「时间选择和趋势图对不上」。落地后在这里把区间校正到最新可用日。
-   * 只校正一次，且只在「所选区间整体晚于数据截止日」时生效，不覆盖用户主动选的历史日期。
-   */
-  const snappedToDataEnd = useRef(false);
   useEffect(() => {
-    if (snappedToDataEnd.current || periodMode !== 'day') return;
-    const view = readViewFromUrl();
-    if (view.from || view.to) return; // 分享链接指定了日期，保持不动
-    const latest = cloudCutoff || dataEndDate;
-    if (!latest || !/^\d{4}-\d{2}-\d{2}$/.test(latest)) return;
-    snappedToDataEnd.current = true;
-    setFilters(prev => (prev.endDate && prev.endDate <= latest
-      ? prev
-      : { ...prev, startDate: latest, endDate: latest }));
-  }, [cloudCutoff, dataEndDate, periodMode]);
-
-  /**
-   * 本地数据兜底：没连云端（或数据源选了本地）时，默认区间要落在「有数据的那几个月」，
-   * 否则默认的「昨天」在月报里根本不存在，页面会是空的。
-   */
-  useEffect(() => {
-    if (CLOUD_ENABLED && cloudToken) return;
-    if (!performanceData.length) return;
-    setFilters(prev => {
-      const inRange = prev.startDate && prev.endDate
-          && performanceData.some(row => row.date >= prev.startDate && row.date <= prev.endDate);
-      if (inRange) return prev;
-      const dates = performanceData.map(row => row.date).sort();
-      const lastDate = dates[dates.length - 1];
-      const [year, month] = lastDate.split('-').map(Number);
-      return {
-        ...prev,
-        startDate: `${year}-${String(month).padStart(2, '0')}-01`,
-        endDate: lastDate,
-      };
-    });
+    if (selectionEdited.current || (CLOUD_ENABLED && cloudToken) || hasViewInUrl() || !performanceData.length) return;
+    const lastDate = performanceData.reduce((latest, row) => row.date > latest ? row.date : latest, "");
+    const last = new Date(lastDate + "T00:00:00");
+    const end = formatDate(new Date(last.getFullYear(), last.getMonth() + 1, 0));
+    setFilterState(prev => prev === initialSelection.current
+      ? { ...prev, startDate: lastDate.slice(0, 7) + "-01", endDate: end }
+      : prev);
   }, [performanceData, cloudToken]);
-
-  /**
-   * 视图 → 地址栏：不再自动把筛选写进地址栏。
-   * 原因：写进 URL 后，下次打开同一个地址就会「恢复上次点过的 ASIN」，
-   * 让每次进站都变成全选/日度/昨天的干净视图 —— 分享仍然用命令面板的「复制视图链接」。
-   */
 
   /** 浏览器前进/后退 → 还原当时视图 */
   useEffect(() => {
     const onPop = () => {
       const view = readViewFromUrl();
-      if (view.mode) setPeriodMode(view.mode);
-      setFilters(prev => ({
-        ...prev,
+      selectionEdited.current = false;
+      setPeriodModeState(view.mode || "day");
+      const yesterday = formatDate(new Date(Date.now() - 86400000));
+      setFilterState({
+        ...initialFilters,
+        startDate: yesterday,
+        endDate: yesterday,
         ...view.filters,
         ...(view.from ? { startDate: view.from } : {}),
         ...(view.to ? { endDate: view.to } : {}),
-      }));
+      });
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -412,7 +382,7 @@ const App: React.FC = () => {
   }, [focusPath]);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   /** 区间 → 云端结果缓存：5 分钟内切回同一区间直接命中，不再等三次接口 */
-  const cloudRangeCache = useRef(new Map<string, { at: number; rows: DataRow[]; targets: any; latestDate: string }>());
+  const cloudRangeCache = useRef(new Map<string, { at: number; rows: DataRow[]; targets: Awaited<ReturnType<typeof fetchCloudTargets>>; latestDate: string; status: string }>());
   /** 命令面板（⌘K）：键盘完成切粒度、跳区间、开数据管理、下钻等操作 */
   const [commandOpen, setCommandOpen] = useState(false);
   /** 主页视图：总览（雷达+三张表）/ 诊断（瀑布+矩阵+库存健康） */
@@ -437,8 +407,9 @@ const App: React.FC = () => {
 
   /** 趋势用的长历史（服务端按日/周/月聚合）：点开趋势时不再只有当前区间 */
   const [trendHistory, setTrendHistory] = useState<{ day: DataRow[]; month: DataRow[]; week: DataRow[] }>({ day: [], month: [], week: [] });
+  const hasCloudRows = Boolean(cloudRowsRange);
   useEffect(() => {
-    if (!CLOUD_ENABLED || !cloudToken || !cloudConnected) return;
+    if (!CLOUD_ENABLED || !cloudToken || !cloudConnected || !hasCloudRows || dataSource !== "cloud") return;
     let cancelled = false;
     void (async () => {
       try {
@@ -460,7 +431,7 @@ const App: React.FC = () => {
       } catch { /* 失败就退回当前区间数据 */ }
     })();
     return () => { cancelled = true; };
-  }, [cloudConnected, cloudToken]);
+  }, [cloudConnected, cloudToken, hasCloudRows, dataSource]);
 
   /**
    * 趋势长历史同样是领星原值（不含前端「毛利修正」开关），
@@ -505,57 +476,10 @@ const App: React.FC = () => {
               if (inv) setInventoryData(inv);
               if (Array.isArray(savedActions)) setBusinessActions(savedActions);
               
-              const savedMeta = savedFilters as AppMeta | FilterState | null;
-              /**
-               * 只有「分享链接」才还原上次的筛选。
-               * 正常情况下进站一律全选 + 日度 + 昨天，避免上次点过的 ASIN 一直粘着。
-               */
-              const restoreFilters = hasViewInUrl();
-              if (savedMeta && !restoreFilters) {
-                  const meta = savedMeta as AppMeta;
-                  if (meta.dataStartDate) setDataStartDate(meta.dataStartDate);
-                  if (meta.dataEndDate) setDataEndDate(meta.dataEndDate);
-                  if (meta.lastImportedAt) setLastImportedAt(meta.lastImportedAt);
-              } else if (savedMeta) {
-                  const isNewMeta = 'filters' in savedMeta && (savedMeta as AppMeta).filters?.startDate;
-                  if (isNewMeta) {
-                      const meta = savedMeta as AppMeta;
-                      setFilters(meta.filters);
-                      if (meta.dataStartDate) setDataStartDate(meta.dataStartDate);
-                      if (meta.dataEndDate) setDataEndDate(meta.dataEndDate);
-                      if (meta.lastImportedAt) setLastImportedAt(meta.lastImportedAt);
-                  } else if ((savedMeta as FilterState).startDate) {
-                      setFilters(savedMeta as FilterState);
-                  } else if (monthly && monthly.length > 0) {
-                      const dates = monthly.map((d: DataRow) => d.date).sort();
-                      const lastDate = dates[dates.length - 1];
-                      const [y, m] = lastDate.split('-').map(Number);
-                      const lastMonthStart = new Date(y, m - 1, 1);
-                      const lastMonthEnd = new Date(y, m, 0);
-                      
-                      const fmt = (d: Date) => `${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`;
-                      
-                      setFilters({
-                          ...initialFilters,
-                          startDate: fmt(lastMonthStart),
-                          endDate: fmt(lastMonthEnd)
-                      });
-                  }
-              } else if (monthly && monthly.length > 0) {
-                  const dates = monthly.map((d: DataRow) => d.date).sort();
-                  const lastDate = dates[dates.length - 1];
-                  const [y, m] = lastDate.split('-').map(Number);
-                  const lastMonthStart = new Date(y, m - 1, 1);
-                  const lastMonthEnd = new Date(y, m, 0);
-                  
-                  const fmt = (d: Date) => `${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`;
-                  
-                  setFilters({
-                      ...initialFilters,
-                      startDate: fmt(lastMonthStart),
-                      endDate: fmt(lastMonthEnd)
-                  });
-              }
+              const meta = savedFilters as AppMeta | null;
+              if (meta?.dataStartDate) setDataStartDate(meta.dataStartDate);
+              if (meta?.dataEndDate) setDataEndDate(meta.dataEndDate);
+              if (meta?.lastImportedAt) setLastImportedAt(meta.lastImportedAt);
 
           } catch (e) {
               console.error("Error restoring data from DB", e);
@@ -601,128 +525,98 @@ const App: React.FC = () => {
   }, [periodMode]);
 
   useEffect(() => {
-      if (periodMode === 'day' && !cloudToken) setPeriodMode('month');
-  }, [periodMode, cloudToken]);
+      if (!cloudToken && !hasViewInUrl() && !selectionEdited.current && filters === initialSelection.current) setPeriodModeState("month");
+  }, [cloudToken, filters]);
 
   useEffect(() => {
-      if (!CLOUD_ENABLED || !cloudToken || isRestoringData) return;
+      if (!CLOUD_ENABLED || !cloudToken || dataSource !== "cloud") return;
       const controller = new AbortController();
-      setCloudLoading(true);
+      const { signal } = controller;
+      const { startDate, endDate } = filters;
+      const key = startDate + "|" + endDate;
       const refresh = async () => {
+          setCloudLoading(true);
           try {
-              /**
-               * 区间缓存：切回刚看过的区间直接命中，不再等三次接口。
-               * 5 分钟内有效；切到新区间才真正请求。
-               */
-              const cacheKey = `${filters.startDate}|${filters.endDate}|${dimensionSignature}`;
-              const cached = cloudRangeCache.current.get(cacheKey);
-              if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
-                  setCloudRows(cached.rows);
-                  setCloudTargetData(cached.targets?.rows || []);
-                  setCloudTargetActive(cached.targets?.active || false);
-                  // 必须是「start|end」：visibleCloudRows 用这个格式比对，写成带筛选签名的 key 会让明细被当成空
-                  setCloudRowsRange(`${filters.startDate}|${filters.endDate}`);
+              const now = Date.now();
+              const cache = cloudRangeCache.current;
+              for (const [previousKey, entry] of cache) {
+                  if (now - entry.at >= 5 * 60 * 1000) cache.delete(previousKey);
+              }
+              const applyRows = (rows: DataRow[]) => {
+                  setCloudRows(rows);
+                  setCloudRowsRange(key);
+              };
+              const applyTargets = (targets: Awaited<ReturnType<typeof fetchCloudTargets>> | null) => {
+                  setCloudTargetData(targets?.rows ?? EMPTY_TARGETS);
+                  setCloudTargetActive(targets?.active ?? false);
+                  setCloudTargetRange(key);
+              };
+              const cached = cache.get(key);
+              if (cached) {
+                  applyRows(cached.rows);
+                  applyTargets(cached.targets);
                   setCloudConnected(true);
-                  setCloudCutoff(cached.latestDate || '');
-                  setCloudStatus('');
-                  setCloudLoading(false);
+                  setCloudCutoff(cached.latestDate);
+                  setCloudStatus(cached.status);
                   return;
               }
-              const freshness = await fetchCloudFreshness(cloudToken, controller.signal);
-              if (!freshness.latest_date) throw new Error('云端尚无数据；同步服务完成首次抓取后会自动显示');
-              if (!filters.startDate || !filters.endDate) {
-                  const latest = freshness.latest_date;
-                  setFilters(prev => ({ ...prev, startDate: `${latest.slice(0, 7)}-01`, endDate: latest }));
-                  return;
-              }
-              /**
-               * 先并行发起两路：聚合（几百字节，快）+ 明细（十几万行，慢）。
-               * 聚合先回来就先画 KPI，明细到了再补表格/下钻——这就是首屏变快的关键。
-               * 维度筛选已下推到 SQL（aggregate_range_f），筛选时同样走快路径。
-               */
-              const aggregatePromise = fetchCloudAggregate(
-                  filters.startDate,
-                  filters.endDate,
-                  cloudToken,
-                  controller.signal,
-                  {
-                      countries: filters.countries,
-                      shops: filters.shops,
-                      brands: filters.brands,
-                      managers: filters.managers,
-                      subCategories: filters.subCategories,
-                      parentAsins: filters.parentAsins,
-                      productNames: filters.productNames,
-                  },
-              ).catch(() => null);
-              const [rows, targets] = await (async () => {
-                  const rowsPromise = fetchCloudRows(
-                      filters.startDate,
-                      filters.endDate,
-                      cloudToken,
-                      controller.signal,
-                      // 当前期明细一到就先把表格/下钻画出来，对比区间稍后补
-                      (partial) => {
-                          if (controller.signal.aborted) return;
-                          setCloudRows(partial);
-                          setCloudRowsRange(`${filters.startDate}|${filters.endDate}`);
-                      },
-                  );
-                  const targetsPromise = fetchCloudTargets(filters.startDate, filters.endDate, cloudToken, controller.signal).catch(() => null);
-                  const aggregate = await aggregatePromise;
-                  if (aggregate && !controller.signal.aborted) setCloudAgg({ key: cacheKey, ...aggregate });
-                  return Promise.all([rowsPromise, targetsPromise]);
-              })();
-              if (controller.signal.aborted) return;
-              setCloudRows(rows);
-              setCloudTargetData(targets?.rows || []);
-              setCloudTargetActive(targets?.active || false);
-              setCloudRowsRange(`${filters.startDate}|${filters.endDate}`);
-              cloudRangeCache.current.set(cacheKey, { at: Date.now(), rows, targets, latestDate: freshness.latest_date });
+              const freshnessPromise = fetchCloudFreshness(cloudToken, signal);
+              const targetsPromise = fetchCloudTargets(startDate, endDate, cloudToken, signal).catch(() => null).then(targets => {
+                  if (!signal.aborted) applyTargets(targets);
+                  return targets;
+              });
+              const rowsPromise = fetchCloudRows(startDate, endDate, cloudToken, signal, rows => {
+                  if (!signal.aborted) applyRows(rows);
+              }).then(rows => {
+                  if (!signal.aborted) applyRows(rows);
+                  return { rows, error: null };
+              }, error => ({ rows: null, error }));
+              const freshness = await freshnessPromise;
+              if (signal.aborted) return;
+              if (!freshness.latest_date) throw new Error("云端尚无数据");
               setCloudConnected(true);
-              setCloudCutoff(freshness.latest_date || '');
+              setCloudCutoff(freshness.latest_date);
+              const syncStatus = freshness.latestRun?.status === "failed" ? "云端最近一次同步失败，数据截至 " + freshness.latest_date : "";
+              setCloudStatus(syncStatus);
               setCloudLastSync(freshness.latestRun?.finished_at
-                  ? new Date(freshness.latestRun.finished_at).toLocaleString('zh-CN', { hour12: false })
-                  : '');
-              // 状态条只在「需要你处理」时出现：同步失败、覆盖天数太少、目标读取失败。
-              // 正常情况不占地方，截止日期挪到设置面板里显示。
-              const coverageDays = freshness.first_date && freshness.latest_date
-                  ? Math.round((Date.parse(freshness.latest_date) - Date.parse(freshness.first_date)) / 86400000) + 1
-                  : 0;
-              const issues: string[] = [];
-              if (freshness.latestRun?.status === 'failed') {
-                  issues.push(`云端最近一次同步失败，数据截至 ${freshness.latest_date}`);
+                  ? new Date(freshness.latestRun.finished_at).toLocaleString("zh-CN", { hour12: false }) : "");
+              const [result, targets] = await Promise.all([rowsPromise, targetsPromise]);
+              if (signal.aborted) return;
+              if (result.error) throw result.error;
+              if (!result.rows) return;
+              const status = [syncStatus, targets === null ? "云端目标读取失败，请稍后重试" : ""].filter(Boolean).join(" · ");
+              setCloudStatus(status);
+              if (targets && result.rows.length <= 50000) {
+                  const oldest = cache.keys().next().value;
+                  if (cache.size >= 2 && oldest !== undefined) cache.delete(oldest);
+                  cache.set(key, { at: now, rows: result.rows, targets, latestDate: freshness.latest_date, status });
               }
-              if (coverageDays > 0 && coverageDays < 7) {
-                  issues.push(`云端仅 ${coverageDays} 天数据（${freshness.first_date} ~ ${freshness.latest_date}），可在「数据管理」补数`);
-              }
-              if (targets === null) issues.push('云端目标读取失败，暂用本地目标');
-              setCloudStatus(issues.join(' · '));
-              setDataEndDate(freshness.latest_date);
-              setLastImportedAt(freshness.latestRun?.finished_at ? Date.parse(freshness.latestRun.finished_at) : undefined);
-              /**
-               * 商品图片有两个来源，合并使用：
-               *   1) 你上传的图片表（人工指定，优先级最高）
-               *   2) 每日库存快照里的领星主图 pic_url（自动，无需上传）
-               * 两路都是可选的，失败不影响主流程。
-               */
               if (productImageData.length === 0) loadProductImages();
           } catch (error) {
-              if (controller.signal.aborted) return;
-              const message = String(error instanceof Error ? error.message : error);
-              if (message.includes('密码不正确')) setCloudConnected(false);
-              setCloudStatus(`云端连接失败：${message}。${message.includes('密码不正确') ? '请重新输入只读密码。' : '可稍后重试；当前周期仅显示已成功读取的数据。'}`);
+              if (signal.aborted) return;
+              const message = error instanceof Error ? error.message : String(error);
+              if (message.includes("密码不正确")) setCloudConnected(false);
+              setCloudStatus("云端连接失败：" + message);
           } finally {
-              if (!controller.signal.aborted) setCloudLoading(false);
+              if (!signal.aborted) setCloudLoading(false);
           }
       };
-      refresh();
+      void refresh();
       return () => controller.abort();
-  }, [cloudToken, filters.startDate, filters.endDate, isRestoringData, cloudRefreshTick]);
+  }, [cloudToken, filters.startDate, filters.endDate, dataSource, cloudRefreshTick]);
 
+  const refreshCloud = () => {
+      cloudRangeCache.current.clear();
+      setCloudRefreshTick(value => value + 1);
+  };
   const connectCloud = () => {
       const token = cloudTokenInput.trim();
       if (!token) return;
+      cloudRangeCache.current.clear();
+      setCloudRowsRange("");
+      setCloudTargetRange("");
+      setCloudCutoff("");
+      setCloudConnected(false);
       saveCloudToken(token);
       setCloudToken(token);
       setCloudRefreshTick(value => value + 1);
@@ -730,6 +624,8 @@ const App: React.FC = () => {
       setCloudTokenInput('');
   };
   const disconnectCloud = () => {
+      cloudRangeCache.current.clear();
+      setCloudTargetRange('');
       clearCloudToken();
       setCloudToken('');
       setCloudConnected(false);
@@ -802,7 +698,7 @@ const App: React.FC = () => {
 
   const visibleCloudRows = cloudRowsRange === `${filters.startDate}|${filters.endDate}` ? cloudRows : EMPTY_ROWS;
   /** 数据源开关：云端 / 本地导入。云端连上后仍可切回自己上传的数据 */
-  const useCloudData = CLOUD_ENABLED && cloudConnected && dataSource === 'cloud';
+  const useCloudData = CLOUD_ENABLED && Boolean(cloudToken) && dataSource === 'cloud';
   /** 云端库存快照（每日）→ 库存行；为 0 时回退到本地导入的库龄报表 */
   const cloudInventoryRows = useMemo(() => cloudInventoryToRows(cloudInventoryRaw), [cloudInventoryRaw]);
   const effectiveInventory = useCloudData && cloudInventoryRows.length > 0 ? cloudInventoryRows : inventoryData;
@@ -814,8 +710,11 @@ const App: React.FC = () => {
   const displayWeeklyData = useMemo(() => applyFbaFeeCorrection(baseWeekly, addBackFbaFee), [baseWeekly, addBackFbaFee]);
   /** 日粒度只在云端可用：云端 fact_daily 是真正的按天数据，本地导入的月报/周报没有日粒度 */
   const displayDailyData = useMemo(() => applyFbaFeeCorrection(baseDaily, addBackFbaFee), [baseDaily, addBackFbaFee]);
-  const displayTargetData = useCloudData && cloudTargetActive ? cloudTargetData : targetData;
-  const activeRawData = isDailyMode ? displayDailyData : isWeeklyMode ? displayWeeklyData : displayPerformanceData;
+  const rangeKey = filters.startDate + "|" + filters.endDate;
+  const displayTargetData = useCloudData && cloudTargetActive && cloudTargetRange === rangeKey ? cloudTargetData : useCloudData ? EMPTY_TARGETS : targetData;
+  const matchingTargets = useMemo(() => displayTargetData.filter(row => targetMatchesFilters(row, filters)), [displayTargetData, filters]);
+  const activeRawData = useCloudData ? displayDailyData : displayPerformanceData;
+  const effectiveCutoff = useCloudData ? cloudCutoff : dataEndDate;
 
   /** 库存行的负责人/品牌从业绩数据补全（库存快照本身不带这两个维度） */
   const inventoryWithMeta = useMemo(() => {
@@ -867,6 +766,7 @@ const App: React.FC = () => {
   const handleDataUpload = async (slots: UploadSlots, coverage: DataCoverage): Promise<DataUploadResult | undefined> => {
     if (!slots.monthly) return undefined;
     const debugs: DataUploadResult['reports'] = [];
+    const { parseMonthlyPerformance, parseWeeklyPerformance, parseTargetData, parseInventoryData, parseRefundData, parseReviewData, parseProductImageData } = await import('./dataLoader');
     const monthlyRes = await parseMonthlyPerformance(slots.monthly);
     if (!monthlyRes.data.length) throw new Error('月度业绩表没有有效数据，请检查表头和日期。');
     for (const field of ['sales_amount', 'sales_quantity', 'gross_profit', 'child_asin']) {
@@ -992,112 +892,47 @@ const App: React.FC = () => {
       setFilters(snapshot.filters);
   };
 
-  /** 切换时间粒度，并把筛选区间落到该粒度的自然边界上 */
-  const handleSetPeriodMode = (mode: PeriodMode) => {
-      setPeriodMode(mode);
-      const now = new Date();
-      const fmt = (d: Date) => `${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`;
-      // 以「数据截止日」为准，避免切到没有数据的空区间
-      const anchorStr = dataEndDate && /^\d{4}-\d{2}-\d{2}$/.test(dataEndDate) ? dataEndDate : fmt(now);
-      const [ay, am, ad] = anchorStr.split('-').map(Number);
-      const anchor = new Date(ay, am - 1, ad);
-      const latest = cloudCutoff || dataEndDate;
-
-      setFilters(prev => {
-          /**
-           * 已经在看一段有数据的区间时，切粒度只是换「怎么聚合」，不应该把用户挑好的区间吞掉。
-           * 只有区间缺失/倒置/超出数据范围时才回落到该粒度的默认区间。
-           */
-          const usable = prev.startDate && prev.endDate
-              && prev.startDate <= prev.endDate
-              && (!latest || prev.endDate <= latest);
-          if (usable) return prev;
-
-          if (mode === 'week') {
-              // 默认看上一个完整自然周（数据通常截止到昨天/今天）
-              const lastWeekDay = new Date(anchor.getTime() - 7 * 24 * 60 * 60 * 1000);
-              const { start, end } = getISOWeekDateRange(lastWeekDay);
-              return { ...prev, startDate: formatDate(start), endDate: formatDate(end) };
-          }
-          if (mode === 'day') {
-              // 默认最近 7 天（含截止日），只有一个日期时就是单日
-              const start = new Date(anchor);
-              start.setDate(anchor.getDate() - 6);
-              return { ...prev, startDate: fmt(start), endDate: fmt(anchor) };
-          }
-          // 月度回到截止日所在自然月
-          const start = new Date(ay, am - 1, 1);
-          const end = new Date(ay, am, 0);
-          return { ...prev, startDate: fmt(start), endDate: fmt(end) };
-      });
-  };
+  const handleSetPeriodMode = setPeriodMode;
 
   // --- Processing Logic ---
   
   const processedData = useMemo(() => {
-      const activeData = activeRawData;
-      /**
-       * 云端聚合（几百字节）：明细还没到也能先把 KPI / 利润表画出来。
-       * 明细到了之后 currentRows 才有值，用于瀑布归因、矩阵、下钻。
-       */
-      /**
-       * 服务端聚合已支持维度筛选（aggregate_range_f），所以有筛选时也能走快路径。
-       * 但聚合结果必须和「当前筛选」绑定：key 里带上筛选签名，变了就重新算。
-       */
-      const cloudMatch = useCloudData && cloudAgg && cloudAgg.key === `${filters.startDate}|${filters.endDate}|${dimensionSignature}` ? cloudAgg : null;
-      if (activeData.length === 0 && !cloudMatch) return null;
-      if (!filters.startDate || !filters.endDate) return null;
-
+      if (!(activeRawData.length || !useCloudData && displayWeeklyData.length) || !filters.startDate || !filters.endDate) return null;
       const periods = calculatePeriodDates(filters.startDate, filters.endDate);
-      
-      // Filter Data for periods
-      const currentRows = filterData(activeData, periods.current, filters);
-      const lastRows = filterData(activeData, periods.last, filters);
-      const yearRows = filterData(activeData, periods.year, filters);
-      // Aggregate：优先用服务端聚合结果（首屏快），没有再回退到明细聚合
-      const current = cloudMatch ? aggregatedFromCloud(cloudMatch.current as unknown as Record<string, unknown>, addBackFbaFee) : aggregateData(currentRows);
-      const last = cloudMatch
-          ? (cloudMatch.last ? aggregatedFromCloud(cloudMatch.last as unknown as Record<string, unknown>, addBackFbaFee) : null)
-          : (lastRows.length > 0 ? aggregateData(lastRows) : null);
-      const year = cloudMatch
-          ? (cloudMatch.year ? aggregatedFromCloud(cloudMatch.year as unknown as Record<string, unknown>, addBackFbaFee) : null)
-          : (yearRows.length > 0 ? aggregateData(yearRows) : null);
+      const defaultGranularity = useCloudData ? "day" : "month";
+      const select = (period: typeof periods.current) => {
+          const rows = filterData(activeRawData, period, filters).filter(row => rowWithinPeriod(row, period, effectiveCutoff, defaultGranularity));
+          if (rows.length || useCloudData) return rows;
+          return filterData(displayWeeklyData, period, filters).filter(row => rowWithinPeriod(row, period, effectiveCutoff, "week"));
+      };
+      const currentRows = select(periods.current);
+      if (!currentRows.length) return null;
+      const lastRows = select(periods.last);
+      const yearRows = select(periods.year);
+      const current = aggregateData(currentRows);
+      const last = lastRows.length ? aggregateData(lastRows) : null;
+      const year = yearRows.length ? aggregateData(yearRows) : null;
 
-      // Targets：月度取全月目标；周度/日度按天拆成「区间分摊月目标」。序时仅月度展示用。
-      /**
-       * 序时进度 = 区间内「已过去的天数」占比。
-       * 之前只在月度算，日/周直接返回 1，导致永远显示 100%——这才是「序时一直 100%」的原因。
-       */
-      const pacingRatio = (() => {
-          const start = periods.current.start instanceof Date ? formatDate(periods.current.start) : String(periods.current.start);
-          const end = periods.current.end instanceof Date ? formatDate(periods.current.end) : String(periods.current.end);
-          const dayMs = 86400000;
-          const startMs = Date.parse(`${start}T00:00:00Z`);
-          const endMs = Date.parse(`${end}T00:00:00Z`);
-          if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 1;
-          const totalDays = Math.round((endMs - startMs) / dayMs) + 1;
-          const cutoffMs = dataEndDate ? Date.parse(`${dataEndDate}T00:00:00Z`) : endMs;
-          const coveredDays = Math.round((Math.min(endMs, Number.isFinite(cutoffMs) ? cutoffMs : endMs) - startMs) / dayMs) + 1;
-          return Math.min(Math.max(coveredDays / totalDays, 0), 1);
-      })();
-      const target = periodMode === 'month'
-          ? getTargetForSelection(displayTargetData, periods.current.start, periods.current.end, filters, 1)
-          : periodMode === 'week'
-              ? getWeeklyAllocatedTarget(displayTargetData, periods.current.start, periods.current.end, filters)
-              : getDailyAllocatedTarget(displayTargetData, periods.current.start, periods.current.end, filters);
+      const { start, end } = periods.current;
+      const progress = getPeriodProgress(start, end, effectiveCutoff);
+      const target = getDailyAllocatedTarget(matchingTargets, start, end, initialFilters, false);
+      const hasCoverage = Boolean(progress.through && (
+          hasPeriodCoverage(activeRawData, start, progress.through, effectiveCutoff, defaultGranularity) ||
+          !useCloudData && hasPeriodCoverage(displayWeeklyData, start, progress.through, effectiveCutoff, "week")
+      ));
+      const elapsedTarget = hasCoverage && progress.through
+          ? getDailyAllocatedTarget(matchingTargets, start, progress.through, initialFilters, false)
+          : null;
 
       // Inventory (Snapshot logic usually, here simplified filter)
       const invRows = filterInventoryData(inventoryWithMeta, filters);
       const inventory = aggregateInventoryData(invRows);
 
-      // Analysis
-      // 明细还没到时不要报「数据缺失」——用聚合渲染期间，只保留目标相关提醒
-      const dataCompleteness = cloudMatch && currentRows.length === 0
-          ? { warnings: [] as string[] }
-          : analyzeDataCompleteness(currentRows, lastRows, yearRows, periods);
-      const targetWarnings = analyzeTargetCompleteness(displayTargetData, periods.current.start, periods.current.end);
+      const dataCompleteness = analyzeDataCompleteness(currentRows, lastRows, yearRows, periods);
+      const targetWarnings = analyzeTargetCompleteness(matchingTargets, periods.current.start, periods.current.end);
       
       const warnings = [...dataCompleteness.warnings, ...targetWarnings];
+      if (progress.through && !hasCoverage) warnings.unshift("所选区间存在缺日或归档粒度不足，实际值仅含可用数据");
 
       return {
           current,
@@ -1111,9 +946,12 @@ const App: React.FC = () => {
           lastRows,
           yearRows,
           invRows,
-          pacingRatio,
+          pacingRatio: progress.ratio,
+          through: progress.through,
+          elapsedTarget,
+          hasCoverage,
       };
-  }, [activeRawData, displayTargetData, inventoryWithMeta, filters, periodMode, dataEndDate, cloudAgg, useCloudData, dimensionSignature, addBackFbaFee]);
+  }, [activeRawData, matchingTargets, inventoryWithMeta, filters, effectiveCutoff, displayWeeklyData, useCloudData]);
 
   /** 经营异常雷达：核心指标毛利额 → 三维（销量/客单价/毛利率）→ 根因 → 动作 */
   const radar = useMemo(() => {
@@ -1137,7 +975,7 @@ const App: React.FC = () => {
           target: processedData.target,
           inventory: processedData.inventory,
           warnings: processedData.warnings,
-          pacingRatio: processedData.pacingRatio,
+          elapsedTarget: processedData.elapsedTarget,
           periodMode: periodMode,
       });
   }, [processedData, periodMode]);
@@ -1175,7 +1013,7 @@ const App: React.FC = () => {
           { id: 'range-last-30', label: '近 30 天', group: '区间', run: () => { setPeriodMode('day'); setFilters(prev => ({ ...prev, startDate: shift(-29), endDate: shift(0) })); } },
           { id: 'admin', label: '打开数据管理', group: '数据', keywords: ['补数', '质量', '目标表', '图片'], run: () => setShowCloudAdmin(true) },
           { id: 'connect', label: '连接 / 切换云端数据', group: '数据', run: () => setShowCloudLogin(true) },
-          { id: 'refresh', label: '重新拉取云端数据', group: '数据', keywords: ['刷新', '同步'], run: () => setCloudRefreshTick(value => value + 1) },
+          { id: 'refresh', label: '重新拉取云端数据', group: '数据', keywords: ['刷新', '同步'], run: refreshCloud },
           { id: 'upload', label: '导入 / 更新数据源', group: '数据', keywords: ['上传', 'excel'], run: () => setShowUploadModal(true) },
           { id: 'detail-pl', label: '打开利润表明细', group: '下钻', run: () => handleOpenDetailByType('PL') },
           { id: 'detail-traffic', label: '打开流量广告明细', group: '下钻', run: () => handleOpenDetailByType('Traffic') },
@@ -1187,7 +1025,7 @@ const App: React.FC = () => {
           { id: 'source-local', label: '数据源：本地导入', group: '数据', keywords: ['excel', '上传'], run: () => setDataSource('local') },
           { id: 'clear-focus', label: '清除聚焦', group: '视图', run: clearAllFocus },
           { id: 'view-overview', label: '视图：总览（雷达 + 三张表）', group: '视图', keywords: ['home'], run: () => setHomeView('overview') },
-          { id: 'view-diagnose', label: '视图：诊断（瀑布 / 矩阵 / 库存健康）', group: '视图', keywords: ['diagnose'], run: () => setHomeView('diagnose') },
+          { id: 'view-diagnose', label: '视图：诊断（异常卡 / 瀑布 / 矩阵 / 库存）', group: '视图', keywords: ['diagnose'], run: () => setHomeView('diagnose') },
           { id: 'shortcuts', label: '查看快捷键', group: '帮助', keywords: ['keyboard', '帮助'], run: () => setShortcutsOpen(true) },
       ];
   })();
@@ -1287,7 +1125,7 @@ const App: React.FC = () => {
                 </button>
             </div>
         </header>
-        {showCloudAdmin && <Suspense fallback={null}><CloudAdminPanel initialTab={adminInitialTab} onClose={() => { setShowCloudAdmin(false); setAdminInitialTab(undefined); }} onTargetsUpdated={() => setCloudRefreshTick(value => value + 1)} /></Suspense>}
+        {showCloudAdmin && <Suspense fallback={null}><CloudAdminPanel initialTab={adminInitialTab} onClose={() => { setShowCloudAdmin(false); setAdminInitialTab(undefined); }} onTargetsUpdated={refreshCloud} /></Suspense>}
         <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} actions={commandActions} />
 
         {shortcutsOpen && (
@@ -1383,6 +1221,7 @@ const App: React.FC = () => {
                 <div className="max-w-[1680px] mx-auto space-y-6 pb-20">
                     {processedData && (
                         <p className="text-[11px] text-slate-400">
+                            {effectiveCutoff && <span className="mr-3">数据截至 {effectiveCutoff}</span>}
                             毛利口径：{addBackFbaFee ? '已加回 FBA 国际运费（原始值见导出表「订单毛利润」）' : '领星原始值，未加回 FBA 国际运费'}
                         </p>
                     )}
@@ -1395,8 +1234,10 @@ const App: React.FC = () => {
                             periodMode={periodMode}
                             rawData={activeRawData}
                             filters={filters}
-                            targetRows={displayTargetData}
+                            targetRows={matchingTargets}
                             pacingRatio={processedData.pacingRatio}
+                            elapsedTarget={processedData.elapsedTarget}
+                            showAchievement={processedData.hasCoverage}
                             historyData={useCloudData && !hasActiveFilters
                                 ? (periodMode === 'month' ? trendHistoryCorrected.month : periodMode === 'week' ? trendHistoryCorrected.week : trendHistoryCorrected.day)
                                 : performanceData}
@@ -1486,25 +1327,23 @@ const App: React.FC = () => {
                     )}
                     </>}
 
-                    {homeView === 'diagnose' && <>
-                    {/* 2.5 毛利瀑布：销售额一路减到毛利，并拆出变化来自「量」还是「率」 */}
-                    {processedData && (
-                        <Suspense fallback={null}>
-                            <ProfitWaterfall
-                                current={processedData.current}
-                                last={processedData.last}
-                                currentRows={processedData.currentRows}
-                                lastRows={processedData.lastRows}
-                                onFocusAsin={asin => focusEntity('childAsins', asin)}
-                            />
-                        </Suspense>
-                    )}
-
-                    {/* 2.6 多维对比矩阵：ASIN × 日期热力图，点格子直接聚焦 */}
-                    {processedData && (
-                        <MetricMatrix
+                    {homeView === 'diagnose' && processedData && (
+                        <DiagnoseWorkbench
+                            current={processedData.current}
+                            last={processedData.last}
+                            currentRows={processedData.currentRows}
+                            lastRows={processedData.lastRows}
+                            yearRows={processedData.yearRows}
                             rows={activeRawData}
-                            onPick={(asin, date) => {
+                            imageLookup={productImageLookup}
+                            onOpenCard={(card) => {
+                                if (card.focus.managers) focusEntity('managers', card.focus.managers);
+                                if (card.focus.subCategories) focusEntity('subCategories', card.focus.subCategories);
+                                if (card.focus.countries) focusEntity('countries', card.focus.countries);
+                                if (card.focus.parentAsins) focusEntity('parentAsins', card.focus.parentAsins);
+                            }}
+                            onFocusAsin={asin => focusEntity('childAsins', asin)}
+                            onPickDay={(asin, date) => {
                                 focusEntity('childAsins', asin);
                                 setPeriodMode('day');
                                 setFilters(prev => ({ ...prev, startDate: date, endDate: date }));
@@ -1512,14 +1351,10 @@ const App: React.FC = () => {
                         />
                     )}
 
-                    {/* 4.5 库存健康：可售天数 = 可售库存 ÷ 近 28 天日均销量 */}
-                    {processedData && <Suspense fallback={null}><StockHealth rows={activeRawData} onFocusAsin={asin => focusEntity('childAsins', asin)} /></Suspense>}
-                    </>}
-
                     {!processedData && (
                         // 云端第一次拉数（或切换区间后还没拿到新数据）时只显示加载态，
                         // 不要甩「暂无数据 + 导入数据」，那会让人以为数据丢了
-                        (cloudLoading || (CLOUD_ENABLED && Boolean(cloudToken) && !cloudConnected && !cloudStatus)) && !activeRawData.length ? (
+                        useCloudData && (cloudLoading || (!cloudConnected && !cloudStatus)) ? (
                             <div>
                                 <LoadingSkeleton label={`正在加载 ${filters.startDate} ~ ${filters.endDate} 的业绩数据…`} />
                             </div>
@@ -1543,7 +1378,7 @@ const App: React.FC = () => {
         </main>
 
         {/* Modals */}
-        <DataUploadModal 
+        {showUploadModal && <Suspense fallback={null}><DataUploadModal
             isOpen={showUploadModal} 
             onClose={() => setShowUploadModal(false)}
             onUpload={handleDataUpload}
@@ -1551,7 +1386,7 @@ const App: React.FC = () => {
                 dataStartDate: dataStartDate || DEFAULT_DATA_START,
                 dataEndDate,
             }}
-        />
+        /></Suspense>}
 
         {processedData && detailModalOpen && (
             <Suspense fallback={<div role="status" className="fixed inset-0 z-[140] grid place-items-center bg-slate-950/40 text-white">正在加载详细数据…</div>}><DetailAnalysisModal 
@@ -1561,7 +1396,12 @@ const App: React.FC = () => {
                 currentRows={processedData.currentRows}
                 lastRows={processedData.lastRows}
                 yearRows={processedData.yearRows}
-                targetRows={displayTargetData}
+                targetRows={matchingTargets}
+                intervalTarget={processedData.target}
+                intervalActuals={processedData}
+                elapsedTarget={processedData.elapsedTarget}
+                showAchievement={processedData.hasCoverage}
+                through={processedData.hasCoverage ? processedData.through : null}
                 inventoryRows={processedData.invRows}
                 period={processedData.periods.current}
                 onOpenRefundAnalysis={handleOpenRefundAnalysis}
@@ -1573,7 +1413,6 @@ const App: React.FC = () => {
                 performanceWeekly={useCloudData && trendHistoryCorrected.week.length ? trendHistoryCorrected.week : displayWeeklyData}
                 performanceDaily={useCloudData && trendHistoryCorrected.day.length ? trendHistoryCorrected.day : displayDailyData}
                 productImageLookup={productImageLookup}
-                dataEndDate={dataEndDate}
             /></Suspense>
         )}
 

@@ -124,9 +124,10 @@ export async function fetchCloudRows(
   if (onPartial && !signal?.aborted) onPartial([...seen.values()]);
 
   // 对比区间并行补上
-  const [last, year] = await Promise.all([load(periods.last), load(periods.year)]);
-  push(last.rows);
-  push(year.rows);
+  const comparisons = await Promise.allSettled([load(periods.last), load(periods.year)]);
+  for (const result of comparisons) {
+    if (result.status === "fulfilled") push(result.value.rows);
+  }
   return [...seen.values()];
 }
 

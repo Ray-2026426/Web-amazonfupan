@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { FilterState, DataRow, InventoryRow, TargetRow, FilterSnapshot, PeriodMode } from '../types';
 import { Filter, User, Tag, Layers, Box, Hash, Globe, ChevronDown, Check, Search, XCircle, Store, ShoppingBag, CalendarRange, AlertCircle, CalendarClock, Calendar, BookOpen, X, CalendarDays, History, Square, Save, Bookmark, Trash2, MoreHorizontal } from 'lucide-react';
-import { getISOWeekDateRange, formatDate, formatBusinessWeekFromDateStr, getBusinessWeekRangeFromYearWeek, periodModeName, periodModeShort } from '../utils';
+import { getISOWeekDateRange, formatDate, periodModeName, periodModeShort } from '../utils';
 import { useEscClose } from './useEscClose';
 import { DateRangePicker } from './DateRangePicker';
 import { saveSnapshot, loadSnapshots, deleteSnapshot, renameSnapshot } from '../utils/filterSnapshots';
@@ -186,8 +186,6 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
     const isWeeklyMode = periodMode === 'week';
     const isDailyMode = periodMode === 'day';
     
-    const [startVal, setStartVal] = useState('');
-    const [endVal, setEndVal] = useState('');
     const [isGuideOpen, setIsGuideOpen] = useState(false);
     
     // --- Snapshot State ---
@@ -235,79 +233,9 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
         setSnapshotMenuOpen(null);
     };
 
-    const getWeekStringFromDate = (dateStr: string) => formatBusinessWeekFromDateStr(dateStr);
 
     /** 快照粒度：新快照存 periodMode，旧快照回退到 isWeeklyMode */
     const snapshotMode = (snap: FilterSnapshot): PeriodMode => snap.periodMode || (snap.isWeeklyMode ? 'week' : 'month');
-
-    // Date Sync Effects - Unchanged
-    useEffect(() => {
-        if (isDailyMode) {
-            const s = filters.startDate ? filters.startDate.slice(0, 10) : '';
-            const e = filters.endDate ? filters.endDate.slice(0, 10) : '';
-            if (s && s !== startVal) setStartVal(s);
-            if (e && e !== endVal) setEndVal(e);
-        } else if (isWeeklyMode) {
-            const s = getWeekStringFromDate(filters.startDate);
-            const e = getWeekStringFromDate(filters.endDate);
-            if (s && s !== startVal) setStartVal(s);
-            if (e && e !== endVal) setEndVal(e);
-        } else {
-            const s = filters.startDate ? filters.startDate.substring(0, 7) : '';
-            const e = filters.endDate ? filters.endDate.substring(0, 7) : '';
-            if (s && s !== startVal) setStartVal(s);
-            if (e && e !== endVal) setEndVal(e);
-        }
-    }, [filters.startDate, filters.endDate, periodMode]);
-
-    const handleDateChange = (type: 'start' | 'end', val: string) => {
-        if (type === 'start') setStartVal(val);
-        else setEndVal(val);
-    };
-
-    useEffect(() => {
-        if (!startVal || !endVal) return;
-        const timer = setTimeout(() => {
-            if (isDailyMode) {
-                // 日度：日期选择器直接给 YYYY-MM-DD，原样落到筛选区间
-                if (startVal.length === 10 && endVal.length === 10) {
-                    const startDate = startVal <= endVal ? startVal : endVal;
-                    const endDate = startVal <= endVal ? endVal : startVal;
-                    if (startDate !== filters.startDate || endDate !== filters.endDate) {
-                        setFilters(prev => ({ ...prev, startDate, endDate }));
-                    }
-                }
-            } else if (isWeeklyMode) {
-                // 形如 2026-W15；格式不对直接跳过，避免 split 出 NaN 后静默不更新
-                if (!/^\d{4}-W\d{1,2}$/.test(startVal) || !/^\d{4}-W\d{1,2}$/.test(endVal)) return;
-                const [sy, sw] = startVal.split('-W').map(Number);
-                const [ey, ew] = endVal.split('-W').map(Number);
-                if (sy && sw && ey && ew) {
-                    const { start: rangeStart } = getBusinessWeekRangeFromYearWeek(sy, sw);
-                    const { end: rangeEnd } = getBusinessWeekRangeFromYearWeek(ey, ew);
-                    const startDate = formatDate(rangeStart);
-                    const endDate = formatDate(rangeEnd);
-                    if (startDate !== filters.startDate || endDate !== filters.endDate) {
-                        setFilters(prev => ({ ...prev, startDate, endDate }));
-                    }
-                }
-            } else {
-                const [sy, sm] = startVal.split('-').map(Number);
-                const [ey, em] = endVal.split('-').map(Number);
-                if (sy && sm && ey && em) {
-                    const firstDay = new Date(sy, sm - 1, 1);
-                    const lastDay = new Date(ey, em, 0); 
-                    const toISO = (d: Date) => `${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`;
-                    const newStart = toISO(firstDay);
-                    const newEnd = toISO(lastDay);
-                    if (newStart !== filters.startDate || newEnd !== filters.endDate) {
-                        setFilters(prev => ({ ...prev, startDate: newStart, endDate: newEnd }));
-                    }
-                }
-            }
-        }, 500); 
-        return () => clearTimeout(timer);
-    }, [startVal, endVal, periodMode, filters.startDate, filters.endDate, setFilters]);
 
     // --- Option Collection Logic ---
     const availableOptions = useMemo(() => {

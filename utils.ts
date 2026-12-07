@@ -7,6 +7,7 @@ export interface ProductImageLookup {
     byProductName: Map<string, string>;
     /** 父 ASIN → 该父体下销量最高子体的 ASIN（用它的图代表父体） */
     byParent?: Map<string, string>;
+    parentChild?: Map<string, string>;
 }
 
 /** 统一键：去空格、小写、全角转半角，便于品名/SKU 对齐 */
@@ -19,38 +20,47 @@ export const normImageKey = (s: string): string => {
 export const buildProductImageLookup = (rows: ProductImageRow[], salesRows: DataRow[] = []): ProductImageLookup => {
     const bySku = new Map<string, string>();
     const byProductName = new Map<string, string>();
+    const ambiguousNames = new Set<string>();
     for (const row of rows) {
         const url = row.image_url?.trim();
         if (!url) continue;
         if (row.sku) bySku.set(normImageKey(row.sku), url);
         // 本地 SKU 与看板的 ASIN 不是一套编号：有 asin 时同时按 ASIN 建索引
         if (row.asin) bySku.set(normImageKey(row.asin), url);
-        if (row.product_name) byProductName.set(normImageKey(row.product_name), url);
+        if (row.product_name) {
+            const name = normImageKey(row.product_name);
+            const previous = byProductName.get(name);
+            if (previous && previous !== url) ambiguousNames.add(name);
+            else byProductName.set(name, url);
+        }
     }
 
     /**
      * 父 ASIN 没有自己的图：取该父体下**销量最高**的子 ASIN 的图来代表。
      * 这样列表按父体聚合时也有图，而不是一片占位符。
      */
+    for (const name of ambiguousNames) byProductName.delete(name);
     const byParent = new Map<string, string>();
+    const parentChild = new Map<string, string>();
     if (salesRows.length) {
         const best = new Map<string, { asin: string; qty: number }>();
         for (const row of salesRows) {
             const parent = row.parent_asin || '';
             const child = row.child_asin || '';
-            if (!parent || !child) continue;
+            if (!parent || !/^[A-Z0-9]{10}$/i.test(child) || normImageKey(parent) === normImageKey(child)) continue;
             const qty = Number(row.sales_quantity) || 0;
             const current = best.get(parent);
             if (!current || qty > current.qty) best.set(parent, { asin: child, qty });
         }
         for (const [parent, pick] of best) {
+            parentChild.set(normImageKey(parent), pick.asin);
             if (bySku.has(normImageKey(parent))) continue;
             const url = bySku.get(normImageKey(pick.asin));
             if (url) byParent.set(normImageKey(parent), url);
         }
     }
 
-    return { bySku, byProductName, byParent };
+    return { bySku, byProductName, byParent, parentChild };
 };
 
 /**
@@ -254,11 +264,17 @@ export const getCurrentWeekInfo = () => {
     };
 };
 
+export const isCalendarDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
 export const calculatePeriodDates = (startStr: string, endStr: string) => {
   // Use manual parsing to ensure we are working with Local Time midnight
   // Avoids new Date("YYYY-MM-DD") acting pulling standard UTC and shifting timezones
   const [sRaw, eRaw] = [startStr.split('-').map(Number), endStr.split('-').map(Number)];
-  if (!sRaw.every(Number.isFinite) || !eRaw.every(Number.isFinite)) {
+  if (!isCalendarDate(startStr) || !isCalendarDate(endStr)) {
     // 非法输入兜底：回落到今天，避免 NaN 一路传下去
     const today = formatDate(new Date());
     return calculatePeriodDates(today, today);
@@ -301,18 +317,23 @@ export const calculatePeriodDates = (startStr: string, endStr: string) => {
   }
 
   // --- Fallback: Arbitrary Range (Sliding Window) ---
-  const durationMs = end.getTime() - start.getTime();
+  const durationDays = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000);
 
   // Last Period: End date is Start - 1 day
   const prevPeriodEnd = new Date(start);
   prevPeriodEnd.setDate(start.getDate() - 1);
-  const prevPeriodStart = new Date(prevPeriodEnd.getTime() - durationMs);
+  const prevPeriodStart = new Date(prevPeriodEnd);
+  prevPeriodStart.setDate(prevPeriodEnd.getDate() - durationDays);
 
   // YoY: Shift -1 Year
-  const prevYearStart = new Date(start);
-  prevYearStart.setFullYear(start.getFullYear() - 1);
-  const prevYearEnd = new Date(end);
-  prevYearEnd.setFullYear(end.getFullYear() - 1);
+  const priorYear = (date: Date) => {
+    const year = date.getFullYear() - 1;
+    const month = date.getMonth();
+    const day = Math.min(date.getDate(), new Date(year, month + 1, 0).getDate());
+    return new Date(year, month, day);
+  };
+  const prevYearStart = priorYear(start);
+  const prevYearEnd = priorYear(end);
 
   return {
     current: { start, end },
@@ -321,61 +342,20 @@ export const calculatePeriodDates = (startStr: string, endStr: string) => {
   };
 };
 
-/**
- * 时间进度（序时分母用）= 数据截止日当天 / 分析月总天数。
- * - 截止日 ≥ 分析月最后一天 → 1（整月，UI 不显示序时）
- * - 截止日落在分析月内 → day / daysInMonth
- * - 无截止日 / 其他边界 → 1
- * 注意：此比值只用于「序时达成率」展示，不要拿去缩小目标金额。
- */
-export const getPacingRatio = (
-  periodStart: Date,
-  periodEnd: Date,
-  dataEndDate?: string | null
-): number => {
-  if (!dataEndDate) return 1;
-
-  const cutoffParts = dataEndDate.split('-').map(Number);
-  if (cutoffParts.length < 3 || cutoffParts.some(n => Number.isNaN(n))) return 1;
-  const [cy, cm, cd] = cutoffParts;
-  const cutoff = new Date(cy, cm - 1, cd);
-  const cutoffStr = formatDate(cutoff);
-
-  const monthEnd = new Date(periodEnd.getFullYear(), periodEnd.getMonth() + 1, 0);
-  const monthEndStr = formatDate(monthEnd);
-
-  // 截止日已覆盖完整分析月（含之后）→ 整月
-  if (cutoffStr >= monthEndStr) return 1;
-
-  const periodMonth = formatDate(periodStart).substring(0, 7);
-  const cutoffMonth = cutoffStr.substring(0, 7);
-
-  // 截止日早于分析月 → 无有效序时
-  if (cutoffMonth < periodMonth) return 1;
-
-  // 截止日落在分析月内
-  if (
-    cutoff.getFullYear() === periodEnd.getFullYear() &&
-    cutoff.getMonth() === periodEnd.getMonth()
-  ) {
-    const daysInMonth = monthEnd.getDate();
-    if (daysInMonth <= 0) return 1;
-    return Math.min(1, Math.max(0, cd / daysInMonth));
-  }
-
-  return 1;
+/** 区间包含起止日。未知截止与尚未开始分别用 null 和 0。 */
+export const getPeriodProgress = (start: Date, end: Date, cutoff?: string | null) => {
+  if (!cutoff || !isCalendarDate(cutoff)) return { ratio: null, through: null };
+  const dayIndex = (value: string) => Date.parse(value + 'T00:00:00Z') / 86400000;
+  const first = dayIndex(formatDate(start));
+  const last = dayIndex(formatDate(end));
+  const covered = Math.min(last, dayIndex(cutoff));
+  if (covered < first) return { ratio: 0, through: null };
+  const through = covered === last ? end : new Date(cutoff + 'T00:00:00');
+  return { ratio: (covered - first + 1) / (last - first + 1), through };
 };
 
-/** 序时达成率 = 全月完成度 / 时间进度；时间进度为 1 时返回 null（不展示） */
-export const getPacingCompletionRatio = (
-  actual: number,
-  fullTarget: number,
-  pacingRatio: number
-): number | null => {
-  if (!pacingRatio || pacingRatio >= 1) return null;
-  if (!fullTarget) return null;
-  return (actual / fullTarget) / pacingRatio;
-};
+export const getAchievementRatio = (actual: number, target?: number | null): number | null =>
+  typeof target === 'number' && target > 0 ? actual / target : null;
 
 /** 比率指标距目标（百分点），如 actual=0.28 target=0.30 → "-2.0%" */
 export const formatTargetGapPctPoints = (actual: number, target: number): string => {
@@ -412,7 +392,8 @@ const roundTarget = (value: number): number => Math.round(value);
 export const allocateTargetsForDateRange = (
   start: Date,
   end: Date,
-  targetByMonth: Record<string, MonthlyTargetBucket>
+  targetByMonth: Record<string, MonthlyTargetBucket>,
+  round = true
 ): AggregatedData => {
   const agg = { ...initialAggregated };
   const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
@@ -430,10 +411,12 @@ export const allocateTargetsForDateRange = (
     cursor.setDate(cursor.getDate() + 1);
   }
   // 日/周分摊会出现 32.2580645… 这种无限小数，按用户口径直接取整
-  agg.sales_quantity = roundTarget(agg.sales_quantity);
-  agg.sales_amount = roundTarget(agg.sales_amount);
-  agg.gross_profit = roundTarget(agg.gross_profit);
-  agg.ad_spend = roundTarget(agg.ad_spend);
+  if (round) {
+    agg.sales_quantity = roundTarget(agg.sales_quantity);
+    agg.sales_amount = roundTarget(agg.sales_amount);
+    agg.gross_profit = roundTarget(agg.gross_profit);
+    agg.ad_spend = roundTarget(agg.ad_spend);
+  }
   agg.gross_margin = agg.sales_amount > 0 ? agg.gross_profit / agg.sales_amount : 0;
   return agg;
 };
@@ -521,27 +504,13 @@ const collectMonthsInRange = (start: Date, end: Date): Set<string> => {
   return set;
 };
 
-const targetMatchesFilters = (t: TargetRow, filters: FilterState): boolean => {
+export const targetMatchesFilters = (t: TargetRow, filters: FilterState): boolean => {
   if (filters.countries.includes('__NONE__')) return false;
   if (filters.countries.length > 0 && !filters.countries.includes(t.country)) return false;
 
-  if (filters.brands.includes('__NONE__')) return false;
-  if (filters.brands.length > 0) {
-    const tBrand = (t.brand || '').toLowerCase();
-    if (!filters.brands.some((f) => f.toLowerCase() === tBrand)) return false;
-  }
-
-  if (filters.managers.includes('__NONE__')) return false;
-  if (filters.managers.length > 0) {
-    const tVal = (t.manager || '').toLowerCase();
-    if (!filters.managers.some((f) => f.toLowerCase() === tVal)) return false;
-  }
-
-  if (filters.shops.includes('__NONE__')) return false;
-  if (filters.shops.length > 0) {
-    const tVal = (t.shop_name || '').toLowerCase();
-    if (!filters.shops.some((f) => f.toLowerCase() === tVal)) return false;
-  }
+  if (!checkMultiValueMatch(t.brand, filters.brands)) return false;
+  if (!checkMultiValueMatch(t.manager, filters.managers)) return false;
+  if (!checkMultiValueMatch(t.shop_name, filters.shops)) return false;
 
   if (filters.subCategories.includes('__NONE__')) return false;
   if (filters.subCategories.length > 0 && !filters.subCategories.includes(t.sub_category)) return false;
@@ -554,8 +523,7 @@ const targetMatchesFilters = (t: TargetRow, filters: FilterState): boolean => {
 
   if (filters.productNames.includes('__NONE__')) return false;
   if (filters.productNames.length > 0) {
-    const tVal = (t.product_name || '').toLowerCase();
-    if (!filters.productNames.some((f) => f.toLowerCase() === tVal)) return false;
+    if (!filters.productNames.includes(t.product_name)) return false;
   }
 
   return true;
@@ -566,7 +534,8 @@ export const getWeeklyAllocatedTarget = (
   targets: TargetRow[],
   start: Date,
   end: Date,
-  filters: FilterState
+  filters: FilterState,
+  round = true
 ): AggregatedData => {
   const months = collectMonthsInRange(start, end);
   const byMonth: Record<string, MonthlyTargetBucket> = {};
@@ -580,7 +549,7 @@ export const getWeeklyAllocatedTarget = (
     cur.ad_spend += t.ad_spend_target;
     byMonth[t.month] = cur;
   });
-  return allocateTargetsForDateRange(start, end, byMonth);
+  return allocateTargetsForDateRange(start, end, byMonth, round);
 };
 
 /**
@@ -655,9 +624,9 @@ export const formatNumber = (num: number | undefined): string => {
     return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(num);
 };
 
-export const formatPercent = (num: number | undefined): string => {
+export const formatPercent = (num: number | undefined | null): string => {
     if (num === undefined || num === null) return '0.00%';
-    return (num * 100).toFixed(2) + '%';
+    return Number.isFinite(num) ? (num * 100).toFixed(2) + '%' : '—';
 };
 
 // --- Amazon Link Utilities ---
@@ -740,6 +709,42 @@ const checkMultiValueMatch = (rowValue: string, activeFilters: string[]): boolea
     
     const parts = rowValue.split(/[,，/]/).map(s => s.trim().toLowerCase());
     return parts.some(part => activeFilters.some(f => f.toLowerCase() === part));
+};
+
+const rowCoverageEnd = (row: DataRow, cutoff: string, defaultGranularity: PeriodMode) => {
+  const granularity = row.granularity ?? defaultGranularity;
+  if (granularity === "day") return row.date;
+  const start = new Date(row.date + "T00:00:00");
+  const end = granularity === "month"
+    ? new Date(start.getFullYear(), start.getMonth() + 1, 0)
+    : new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const naturalEnd = formatDate(end);
+  return cutoff && cutoff < naturalEnd ? cutoff : naturalEnd;
+};
+
+export const rowWithinPeriod = (row: DataRow, period: { end: Date }, cutoff: string, granularity: PeriodMode): boolean => {
+  const end = rowCoverageEnd(row, cutoff, granularity);
+  return row.date <= end && end <= formatDate(period.end) && (!cutoff || row.date <= cutoff);
+};
+
+/** Check coverage before dimension filtering so a quiet product does not look like a missing sync day. */
+export const hasPeriodCoverage = (rows: DataRow[], start: Date, end: Date, cutoff: string, granularity: PeriodMode): boolean => {
+  const from = formatDate(start);
+  const through = formatDate(end);
+  const ends = new Map<string, string>();
+  for (const row of rows) {
+    if (row.date < from || row.date > through) continue;
+    const coveredEnd = rowCoverageEnd(row, cutoff, granularity);
+    if (coveredEnd > through || coveredEnd < row.date) continue;
+    if (coveredEnd > (ends.get(row.date) ?? "")) ends.set(row.date, coveredEnd);
+  }
+  const nextDay = (date: string) => new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
+  let expected = from;
+  for (const [first, last] of [...ends].sort(([a], [b]) => a.localeCompare(b))) {
+    if (first > expected) return false;
+    if (last >= expected) expected = nextDay(last);
+  }
+  return expected > through;
 };
 
 export const filterData = (data: DataRow[], period: { start: Date; end: Date }, filters: FilterState): DataRow[] => {
@@ -1421,7 +1426,8 @@ export const groupAllocatedTargetsByDimension = (
     dimensions: (keyof TargetRow | 'year_month')[],
     start: Date,
     end: Date,
-    mode: 'day' | 'week'
+    mode: PeriodMode,
+    round = true
 ): Map<string, AggregatedData> => {
     const map = new Map<string, AggregatedData>();
     const months = collectMonthsInRange(start, end);
@@ -1461,6 +1467,10 @@ export const groupAllocatedTargetsByDimension = (
                 seen.add(key);
                 if (mode === 'day') {
                     buckets.push({ key, rangeStart: new Date(cursor), rangeEnd: new Date(cursor) });
+                } else if (mode === 'month') {
+                    const monthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+                    const monthEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
+                    buckets.push({ key, rangeStart: monthStart, rangeEnd: monthEnd });
                 } else {
                     const match = /^(\d{4})-W(\d{1,2})$/.exec(key);
                     const weekYear = match ? Number(match[1]) : NaN;
@@ -1475,12 +1485,17 @@ export const groupAllocatedTargetsByDimension = (
 
     byOtherKeyMonth.forEach((monthMap, otherKey) => {
         if (!hasPeriodDim) {
-            map.set(otherKey, allocateTargetsForDateRange(start, end, monthMap));
+            map.set(otherKey, allocateTargetsForDateRange(start, end, monthMap, round));
             return;
         }
 
         buckets.forEach(({ key, rangeStart, rangeEnd }) => {
-            const allocated = allocateTargetsForDateRange(rangeStart, rangeEnd, monthMap);
+            const allocated = allocateTargetsForDateRange(
+                round ? rangeStart : new Date(Math.max(rangeStart.getTime(), start.getTime())),
+                round ? rangeEnd : new Date(Math.min(rangeEnd.getTime(), end.getTime())),
+                monthMap,
+                round
+            );
             const parts = dimensions.map((d) => {
                 if (d === 'year_month') return key;
                 const idx = otherDims.indexOf(d);

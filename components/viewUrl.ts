@@ -1,3 +1,4 @@
+import { isCalendarDate } from '../utils';
 import type { FilterState, PeriodMode } from '../types';
 
 /**
@@ -35,10 +36,16 @@ export const readViewFromUrl = (): UrlView => {
         const values = raw.split(',').map(item => item.trim()).filter(Boolean);
         if (values.length) (filters as Record<string, string[]>)[field] = values;
     }
+    const requestedStart = query.get('from') || '';
+    const requestedEnd = query.get('to') || '';
+    const start = isCalendarDate(requestedStart) ? requestedStart : '';
+    const end = isCalendarDate(requestedEnd) ? requestedEnd : '';
+    const from = start && end && start > end ? end : start || end;
+    const to = start && end && start > end ? start : end || start;
     return {
         mode: mode === 'day' || mode === 'week' || mode === 'month' ? mode : null,
-        from: query.get('from') || '',
-        to: query.get('to') || '',
+        from,
+        to,
         filters,
     };
 };

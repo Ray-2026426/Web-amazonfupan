@@ -242,7 +242,7 @@ export const ChatBot: React.FC<ChatBotProps> = ({ data, inventory, refunds, filt
                     id: Date.now().toString(),
                     role: 'model',
                     text:
-                        '错误：未配置 API Key。请点击右上角设置，在「API 与模型」中为当前选用的服务商填写密钥，或为本机 .env.local 配置 GEMINI_API_KEY（仅 Gemini）。',
+                        '错误：未配置 API Key。请点击右上角设置，在「API 与模型」中为当前选用的服务商填写密钥。',
                 },
             ]);
             return;

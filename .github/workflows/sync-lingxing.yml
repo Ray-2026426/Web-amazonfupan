@@ -195,20 +195,63 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-      - name: 失败时开 Issue 提醒
+      - name: 失败时飞书告警
+        if: failure()
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-feishu-alert.mjs \
+            --title "领星同步失败 $(date -u +%Y-%m-%d)" \
+            --level red \
+            --body "$(printf '%s\n' \
+              '自动同步失败了，看板会继续显示上一次成功的数据。' \
+              '' \
+              "**运行日志**：${RUN_URL}" \
+              '' \
+              '先做这两步：' \
+              '1. Actions →「领星连通性测试」看是否 Key 无效（102）或限流（429）' \
+              '2. 通过后再手动跑「领星数据自动同步」补最近几天')"
+
+      - name: 失败时开/更新 Issue（同日只保留一条）
         if: failure()
         uses: actions/github-script@v7
         with:
           script: |
-            const title = `领星同步失败 ${new Date().toISOString().slice(0, 10)}`;
+            const day = new Date().toISOString().slice(0, 10);
+            const title = `领星同步失败 ${day}`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const body = [
               '自动同步任务失败了，看板会继续显示上一次成功的数据。',
               '',
-              `运行日志：${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              `最近一次失败日志：${runUrl}`,
               '',
               '常见原因：',
               '- 领星 MCP 密钥过期或权限被改（先跑「领星连通性测试」看是否 102）',
               '- 领星鉴权被限流（429），等 30~60 分钟再试',
               '- Supabase 密钥/URL 配错，或数据库配额满',
             ].join('\n');
-            await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body });
+            const { data: existing } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: '',
+              per_page: 30,
+            });
+            const hit = (existing || []).find((issue) => issue.title === title && !issue.pull_request);
+            if (hit) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: hit.number,
+                body: `又失败了一次：${runUrl}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }

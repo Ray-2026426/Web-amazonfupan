@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowDown, Boxes, PackageX, TrendingDown, Wallet } from 'lucide-react';
 import type { DataRow, InventoryRow } from '../types';
 import type { ProductImageLookup } from '../utils';
-import { formatNumber, formatPercent, formatRMB, resolveProductImage } from '../utils';
+import { ProductImageThumb } from './ProductImageThumb';
+import { formatNumber, formatPercent, formatRMB, normImageKey, resolveProductImage } from '../utils';
 
 type Status = 'stockout' | 'restock' | 'healthy' | 'overstock' | 'idle';
 
@@ -288,7 +289,7 @@ export const InventoryDecision: React.FC<{
                                 >
                                     <td className="px-4 py-2">
                                         <div className="flex items-center gap-2">
-                                            {image && <img src={image} alt="" loading="lazy" className="h-8 w-8 rounded object-cover" />}
+                                            <ProductImageThumb url={image} label={item.name} asin={imageLookup?.parentChild?.get(normImageKey(item.asin)) || item.asin} />
                                             <div className="min-w-0">
                                                 <div className="truncate font-mono text-[11px] text-slate-700">{item.asin}</div>
                                                 <div className="max-w-[220px] truncate text-[11px] text-slate-400">{item.name}</div>

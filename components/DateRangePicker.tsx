@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PeriodMode } from '../types';
-import { formatBusinessWeekFromDateStr, formatDate, getISOWeekDateRange } from '../utils';
+import { formatDate, getISOWeekDateRange } from '../utils';
 import { useEscClose } from './useEscClose';
 
 interface DateRangePickerProps {
@@ -10,8 +10,6 @@ interface DateRangePickerProps {
     periodMode: PeriodMode;
     onChange: (start: string, end: string, mode: PeriodMode) => void;
 }
-
-const DAY_MS = 86400000;
 
 const toDate = (text: string) => {
     const [y, m, d] = text.split('-').map(Number);
@@ -23,7 +21,7 @@ const startOfMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth(
 const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date }[] => {
     const today = new Date();
     const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const shift = (base: Date, days: number) => new Date(base.getTime() + days * DAY_MS);
+    const shift = (base: Date, days: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
     const weekRange = (anchor: Date) => getISOWeekDateRange(anchor);
 
     if (mode === 'day') {
@@ -59,24 +57,6 @@ const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date
         { label: '近 3 个月', start: minus(2), end: thisMonthEnd },
         { label: '近 6 个月', start: minus(5), end: thisMonthEnd },
     ];
-};
-
-/** 把某一天扩成「该粒度的完整周期」 */
-const wrapToMode = (day: Date, mode: PeriodMode): { start: Date; end: Date } => {
-    if (mode === 'week') return getISOWeekDateRange(day);
-    if (mode === 'month') {
-        return {
-            start: new Date(day.getFullYear(), day.getMonth(), 1),
-            end: new Date(day.getFullYear(), day.getMonth() + 1, 0),
-        };
-    }
-    return { start: day, end: day };
-};
-
-const formatByMode = (date: Date, mode: PeriodMode) => {
-    if (mode === 'week') return formatBusinessWeekFromDateStr(formatDate(date));
-    if (mode === 'month') return formatDate(date).slice(0, 7);
-    return formatDate(date);
 };
 
 export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange }) => {
@@ -117,9 +97,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
             setPendingStart(day);
             return;
         }
-        const first = wrapToMode(pendingStart, mode);
-        const second = wrapToMode(day, mode);
-        apply(first.start, second.end);
+        apply(pendingStart, day);
     };
 
     const months = useMemo(() => {
@@ -133,15 +111,12 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
     const startIso = formatDate(rangeStart);
     const endIso = formatDate(rangeEnd);
 
-    /** 待选区间：整段高亮（周/月粒度下能看到完整的待选周/月，而不是只有首尾两天） */
-    const pendingRange = pendingStart ? wrapToMode(pendingStart, mode) : null;
-    const pendingStartIso = pendingRange ? formatDate(pendingRange.start) : '';
-    const pendingEndIso = pendingRange ? formatDate(pendingRange.end) : '';
+    const pendingIso = pendingStart ? formatDate(pendingStart) : '';
 
     /** 粒度文案统一用「已生效」的 periodMode，避免弹层里切了粒度但没应用时标签跟着变 */
     const modeLabel = (value: PeriodMode) => (value === 'day' ? '按天' : value === 'week' ? '按周' : '按月');
 
-    const triggerText = `${formatByMode(rangeStart, periodMode)} → ${formatByMode(rangeEnd, periodMode)}`;
+    const triggerText = `${startIso} → ${endIso}`;
 
     return (
         <div className="relative" ref={rootRef}>
@@ -222,12 +197,13 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                                                 const iso = formatDate(date);
                                                 const inRange = iso >= startIso && iso <= endIso;
                                                 const isEdge = iso === startIso || iso === endIso;
-                                                const isPending = Boolean(pendingStartIso) && iso >= pendingStartIso && iso <= pendingEndIso;
+                                                const isPending = iso === pendingIso;
                                                 return (
                                                     <button
                                                         key={iso}
                                                         type="button"
                                                         onClick={() => handleDayClick(date)}
+                                                        aria-label={iso}
                                                         className={`h-7 rounded-md text-[11px] transition ${
                                                             isEdge
                                                                 ? 'bg-sky-600 font-semibold text-white'
@@ -249,7 +225,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                         </div>
 
                         <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
-                            {pendingStart ? '再点一天作为区间结束' : mode === 'day' ? '点两天选择区间；同一天即单日' : mode === 'week' ? '点任意一天选中整周，再点另一天选结束周' : '点任意一天选中整月，再点另一天选结束月'}
+                            {pendingStart ? '再点一天作为区间结束' : '点两天选择起止日期，可用快捷选项选择完整周或月'}
                         </p>
                     </div>
                 </div>

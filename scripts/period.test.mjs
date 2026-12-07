@@ -182,3 +182,54 @@ test('没有上传图片表时，按 ASIN 兜底亚马逊图床', () => {
   const lookup = { bySku: new Map([['b07fz8s74r', 'https://my-cdn/x.jpg']]), byProductName: new Map() };
   assert.equal(utils.resolveProductImage(lookup, { asin: 'B07FZ8S74R' }), 'https://my-cdn/x.jpg');
 });
+
+test('selected interval and elapsed target use the same cross-month allocation', () => {
+  const { current } = utils.calculatePeriodDates('2026-11-29', '2026-12-02');
+  const monthly = [target('2026-11', 3000), target('2026-12', 6200)];
+  const { ratio, through } = utils.getPeriodProgress(current.start, current.end, '2026-11-30');
+  assert.equal(ratio, 0.5);
+  const interval = utils.getDailyAllocatedTarget(monthly, current.start, current.end, emptyFilters, false);
+  const elapsed = utils.getDailyAllocatedTarget(monthly, current.start, through, emptyFilters, false);
+  assert.equal(interval.sales_amount, 600);
+  assert.equal(elapsed.sales_amount, 200);
+  assert.equal(utils.getAchievementRatio(150, interval.sales_amount), 0.25);
+  assert.equal(utils.getAchievementRatio(150, elapsed.sales_amount), 0.75);
+  for (const mode of ['day', 'week', 'month']) {
+    const groups = utils.groupAllocatedTargetsByDimension(monthly, ['year_month'], current.start, current.end, mode, false);
+    assert.equal([...groups.values()].reduce((sum, item) => sum + item.sales_amount, 0), 600);
+  }
+});
+
+test('interval progress distinguishes future, unknown and leap-year dates', () => {
+  const { current } = utils.calculatePeriodDates('2024-02-01', '2024-02-29');
+  assert.equal(utils.getPeriodProgress(current.start, current.end, '2024-02-15').ratio, 15 / 29);
+  assert.deepEqual(utils.getPeriodProgress(current.start, current.end, '2024-01-31'), { ratio: 0, through: null });
+  assert.deepEqual(utils.getPeriodProgress(current.start, current.end, '2026-02-29'), { ratio: null, through: null });
+  assert.equal(utils.getAchievementRatio(150, 0), null);
+});
+
+test('whole-month actuals do not stand in for an earlier partial month', () => {
+  const row = { date: '2026-11-01', granularity: 'month' };
+  const full = utils.calculatePeriodDates('2026-11-01', '2026-11-30').current;
+  const partial = utils.calculatePeriodDates('2026-11-01', '2026-11-15').current;
+  assert.equal(utils.rowWithinPeriod(row, full, '2026-11-30', 'day'), true);
+  assert.equal(utils.rowWithinPeriod(row, partial, '2026-11-30', 'day'), false);
+  assert.equal(utils.rowWithinPeriod(row, partial, '2026-11-15', 'day'), true);
+});
+
+test('coverage checks detect missing dates while accepting bounded monthly snapshots', () => {
+  const { current } = utils.calculatePeriodDates('2026-11-01', '2026-11-03');
+  const rows = [{ date: '2026-11-01' }, { date: '2026-11-03' }];
+  assert.equal(utils.hasPeriodCoverage(rows, current.start, current.end, '2026-11-03', 'day'), false);
+  assert.equal(utils.hasPeriodCoverage([...rows, { date: '2026-11-02' }], current.start, current.end, '2026-11-03', 'day'), true);
+  assert.equal(utils.hasPeriodCoverage([{ date: '2026-11-01', granularity: 'month' }], current.start, current.end, '2026-11-03', 'day'), true);
+  assert.equal(utils.hasPeriodCoverage([{ date: '2026-11-01', granularity: 'month' }], current.start, current.end, '2026-11-30', 'day'), false);
+});
+
+test('a parent with no uploaded photos can look up its child ASIN', () => {
+  const imageLookup = utils.buildProductImageLookup([], [
+    { parent_asin: 'B000000001', child_asin: 'B000000002', sales_quantity: 1 },
+    { parent_asin: 'B000000001', child_asin: 'B000000003', sales_quantity: 5 },
+  ]);
+  assert.equal(imageLookup.parentChild.get('b000000001'), 'B000000003');
+});

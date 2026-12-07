@@ -81,8 +81,8 @@ export const loadFromDB = async (storeName: string): Promise<any | null> => {
         const request = store.get('main_data');
         
         return new Promise((resolve, reject) => {
-            request.onsuccess = () => resolve(request.result || null);
-            request.onerror = () => reject(request.error);
+            transaction.oncomplete = () => { db.close(); resolve(request.result || null); };
+            transaction.onabort = () => { db.close(); reject(transaction.error); };
         });
     } catch (e) {
         // console.warn(`Failed to load ${storeName}`, e); // Suppress warnings for clean console

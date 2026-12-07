@@ -156,10 +156,9 @@ export function getDeepSeekRequestExtras(model: string) {
 }
 
 export function getEffectiveGeminiKey(settings: ChatApiSettings): string | null {
+    // 只认用户在设置里填写、保存在本机的 Key；不再从构建环境变量回退，避免密钥打进前端包。
     const k = settings.keys.gemini?.trim();
-    if (k) return k;
-    const env = typeof process !== 'undefined' && process.env?.API_KEY;
-    return env && String(env).trim() && String(env) !== 'PLACEHOLDER_API_KEY' ? String(env) : null;
+    return k || null;
 }
 
 export function getKeyForProvider(settings: ChatApiSettings, provider: ChatProviderId): string | null {

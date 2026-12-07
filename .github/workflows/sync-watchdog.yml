@@ -30,7 +30,40 @@ jobs:
           node-version: '22'
 
       - name: 检查最新数据日期并补齐缺口
+        id: watchdog
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: node scripts/sync/watchdog.mjs
+        run: |
+          set -euo pipefail
+          OUTPUT=$(node scripts/sync/watchdog.mjs)
+          echo "$OUTPUT"
+          if echo "$OUTPUT" | grep -q '入队'; then
+            echo "lagging=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "lagging=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 发现漏跑时飞书提醒
+        if: steps.watchdog.outputs.lagging == 'true'
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-feishu-alert.mjs \
+            --title "检测到领星同步漏跑 $(date -u +%Y-%m-%d)" \
+            --level orange \
+            --body "$(printf '%s\n' '看门狗发现云端数据落后于昨天，已写入补数队列自动补。' '' "**日志**：${RUN_URL}" '' '若队列也失败，请检查 LINGXING_MCP_KEY 是否有效。')"
+
+      - name: 看门狗失败时飞书告警
+        if: failure()
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-feishu-alert.mjs \
+            --title "同步看门狗失败 $(date -u +%Y-%m-%d)" \
+            --level red \
+            --body "$(printf '%s\n' '漏跑自愈脚本本身失败了，可能无法自动补缺口。' '' "**日志**：${RUN_URL}")"

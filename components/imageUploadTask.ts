@@ -1,5 +1,3 @@
-import { parseProductImageData } from '../dataLoader';
-
 /**
  * 商品图片上传任务。
  *
@@ -43,6 +41,7 @@ export async function startImageUpload(file: File, request: Requester): Promise<
     running = true;
     emit({ status: 'parsing', fileName: file.name, done: 0, total: 0, message: '正在解析表格…', startedAt: Date.now() });
     try {
+        const { parseProductImageData } = await import('../dataLoader');
         const parsed = await parseProductImageData(file);
         const rows = (parsed.data || []).filter(row => row.image_url && /^https?:\/\//i.test(String(row.image_url).trim()));
         if (!rows.length) {

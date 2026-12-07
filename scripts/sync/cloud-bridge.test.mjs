@@ -5,6 +5,7 @@ import { authorized, isValidDate, rowsForRange, splitRange } from '../../serverl
 import adminHandler from '../../api/admin.js';
 import exportHandler from '../../api/export.js';
 import targetsHandler from '../../api/targets.js';
+import productImagesHandler from '../../api/product-images.js';
 
 test('订单利润行能提取 MSKU ↔ ASIN 对照（图片表按 SKU 导出时靠它翻译）', () => {
   const links = extractProductLinks([
@@ -169,7 +170,7 @@ test('long ranges keep partial months at daily grain', () => {
   assert.equal(isValidDate('2026-02-30'), false);
 });
 
-test('cloud read queries use bounded dates and keep the database key server-side', async () => {
+test('historical partial reads keep daily bounds and credentials server-side', async () => {
   const oldFetch = globalThis.fetch;
   const oldUrl = process.env.SUPABASE_URL;
   const oldKey = process.env.SUPABASE_SECRET_KEY;
@@ -361,5 +362,37 @@ test('按月汇总导出走 v_fact_month，并把 period 映射成 date', async 
     for (const [name, value] of [['DASHBOARD_ADMIN_TOKEN', oldAdmin], ['SUPABASE_URL', oldUrl], ['SUPABASE_SECRET_KEY', oldKey]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
+  }
+});
+
+test('product image lookup validates and deduplicates ASINs before querying Supabase', async () => {
+  const oldFetch = globalThis.fetch;
+  const names = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'DASHBOARD_READ_TOKEN'];
+  const previous = names.map(name => process.env[name]);
+  [process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, process.env.DASHBOARD_READ_TOKEN] =
+    ['https://example.supabase.co', 'sb_secret_test-only', 'product-image-read-token-long'];
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: new URL(url), options });
+    return { ok: true, json: async () => [{ asin: 'B012345678', image_url: 'https://example.com/product.jpg' }] };
+  };
+  const get = async (query, token = 'product-image-read-token-long') => {
+    const response = { setHeader() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+    await productImagesHandler({ method: 'GET', url: '/api/product-images?' + query, headers: { authorization: 'Bearer ' + token } }, response);
+    return response;
+  };
+  try {
+    assert.equal((await get('asins=B012345678', 'wrong')).code, 401);
+    assert.equal((await get('asins=B012345678,invalid')).code, 400);
+    const tooMany = Array.from({ length: 81 }, (_, i) => 'B' + String(i).padStart(9, '0'));
+    assert.equal((await get('asins=' + tooMany.join(','))).code, 400);
+    assert.equal(calls.length, 0);
+    assert.equal((await get('asins=b012345678,B012345678')).body.count, 1);
+    assert.equal(calls[0].url.pathname, '/rest/v1/rpc/lookup_product_image_urls');
+    assert.equal(calls[0].url.searchParams.get('p_asins'), '{B012345678}');
+    assert.equal(calls[0].options.headers.apikey, 'sb_secret_test-only');
+  } finally {
+    globalThis.fetch = oldFetch;
+    names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
   }
 });

@@ -49,3 +49,7 @@ reports/
 
 # 本地生成的比对/诊断报告
 repo-diff-report.txt
+
+.tmp_restore/
+.env(*.local
+

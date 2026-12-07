@@ -3,7 +3,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { X, Layers, Check, FileSearch, ExternalLink, Copy, ArrowUp, ArrowDown, Filter, Search as SearchIcon, ListFilter, Calculator, CheckSquare, Square, RefreshCcw, MessageSquare, TrendingUp, Bot, Sparkles, Loader2, Settings, ChevronDown, ChevronUp, ChevronRight } from 'lucide-react';
 import { ProductImageThumb, ImageLightbox } from './ProductImageThumb';
 import { DataRow, AggregatedData, TargetRow, InventoryRow, InventoryAggregated, FilterState, PeriodMode } from '../types';
-import { groupDataByDimension, aggregateData, formatMoney, formatNumber, formatPercent, getPacingRatio, getPacingCompletionRatio, formatTargetGapPctPoints, groupTargetsByDimension, groupAllocatedTargetsByDimension, initialAggregated, initialInventoryAggregated, getAmazonProductLink, formatPrice, groupInventoryByDimension, aggregateInventoryData, formatDate, formatMoneyNoDecimals, formatRMB, sumAggregatedData, sumInventoryAggregated, resolveProductImage, periodKeyOf, periodModeName, periodCompareLabel, type ProductImageLookup } from '../utils';
+import { groupDataByDimension, aggregateData, formatMoney, formatNumber, formatPercent, getAchievementRatio, formatTargetGapPctPoints, groupAllocatedTargetsByDimension, initialAggregated, initialInventoryAggregated, getAmazonProductLink, formatPrice, groupInventoryByDimension, aggregateInventoryData, formatDate, formatMoneyNoDecimals, formatRMB, sumAggregatedData, sumInventoryAggregated, resolveProductImage, normImageKey, periodKeyOf, periodModeName, periodCompareLabel, type ProductImageLookup } from '../utils';
 import { TrendChartModal, TrendColumn, TrendChartScope } from './TrendChartModal';
 import { PromptSettingsModal, getActivePromptSettings } from './PromptSettingsModal';
 import { hasConfiguredAiApi, unifiedGenerateContent, AI_API_SETUP_HINT } from './aiUnifiedGenerate';
@@ -36,9 +36,14 @@ interface DetailAnalysisModalProps {
     performanceDaily?: DataRow[];
     /** 用户上传的 SKU/品名 → 图片 对照表 */
     productImageLookup?: ProductImageLookup | null;
-    /** 数据截止日 YYYY-MM-DD，用于序时达成率 */
-    dataEndDate?: string;
+    intervalTarget?: AggregatedData;
+    intervalActuals?: { current: AggregatedData; last: AggregatedData | null; year: AggregatedData | null };
+    elapsedTarget?: AggregatedData | null;
+    through?: Date | null;
+    showAchievement?: boolean;
 }
+
+type DetailTarget = AggregatedData & { elapsed?: AggregatedData | null };
 
 type GroupDimension = 'product_name' | 'parent_asin' | 'child_asin' | 'shop_name' | 'manager' | 'brand' | 'country' | 'year_month' | 'sub_category';
 
@@ -424,7 +429,11 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     performanceWeekly = [],
     performanceDaily = [],
     productImageLookup = null,
-    dataEndDate = '',
+    intervalTarget,
+    intervalActuals,
+    elapsedTarget,
+    through,
+    showAchievement = true,
 }) => {
     /**
      * 三态粒度 → 旧布尔语义的派生。
@@ -470,8 +479,10 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     ): React.ReactNode => {
         if (!thumbDimKey || dimKey !== thumbDimKey) return null;
         const url = resolveDimImage(dimKey, dimensions, displayVal);
-        if (!url) return null;
-        return <ProductImageThumb url={url} onEnlarge={setLightboxUrl} />;
+        if (!displayVal || displayVal.startsWith("共 ")) return null;
+        const asin = dimKey === "child_asin" ? displayVal : dimensions.child_asin || (dimKey === "parent_asin" ? displayVal : dimensions.parent_asin);
+        const representative = asin && dimKey !== "child_asin" ? productImageLookup?.parentChild?.get(normImageKey(asin)) : undefined;
+        return <ProductImageThumb url={url} asin={representative || asin} label={displayVal} onEnlarge={setLightboxUrl} />;
     };
     const [showStructure, setShowStructure] = useState(false); 
     /**
@@ -682,20 +693,13 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         return <span className={`${color} font-mono ml-1`}>{icon}{txt}</span>;
     };
 
-    const pacingRatio = useMemo(() => {
-        if (!period || !dataEndDate) return 1;
-        return getPacingRatio(period.start, period.end, dataEndDate);
-    }, [period, dataEndDate]);
+    const renderTarget = (curr: number, target: number, config: any, fmt: any, elapsed?: number) => {
+        if (!(target > 0)) return null;
 
-    const renderTarget = (curr: number, target: number, config: any, fmt: any) => {
-        if (!target && target !== 0) return null;
-
-        const pct = target !== 0 ? curr / target : 0;
+        const pct = getAchievementRatio(curr, target) ?? 0;
         const isReverse = config.reverseColor;
         const isRate = !!config.isRateMetric;
-        const pacingPct = (periodMode === 'month' && !isRate)
-            ? getPacingCompletionRatio(curr, target, pacingRatio)
-            : null;
+        const pacingPct = isRate ? null : getAchievementRatio(curr, elapsed);
 
         let colorClass = 'text-slate-500';
         if (isReverse) {
@@ -721,8 +725,8 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 ? (isReverse ? '周预算' : (isRate ? '目标' : '周目标'))
                 : (config.targetLabel || '目标');
         const valStr = fmt(target);
-        const pctStr = (pct * 100).toFixed(0) + '%';
-        const pacingStr = pacingPct !== null ? (pacingPct * 100).toFixed(0) + '%' : null;
+        const pctStr = showAchievement ? formatPercent(pct) : "—";
+        const pacingStr = pacingPct !== null ? formatPercent(pacingPct) : null;
         const gapStr = isRate ? formatTargetGapPctPoints(curr, target) : null;
         const gapColorClass = isRate
             ? (curr >= target ? 'text-green-600' : 'text-orange-500')
@@ -750,7 +754,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                     <span className="font-mono ml-0.5 font-medium">
                         <span className={colorClass}>({pctStr}</span>
                         {pacingStr && (
-                            <span className={pacingColorClass}>; 序时{pacingStr}</span>
+                            <span className={pacingColorClass}>; 序时达成 {pacingStr}</span>
                         )}
                         <span className={colorClass}>)</span>
                     </span>
@@ -769,7 +773,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                     <span>{label}:</span>
                     <span className={`${colorClass} font-mono ml-1`}>
                         {pctStr}
-                        {pacingStr && <span className={pacingColorClass}>; 序时{pacingStr}</span>}
+                        {pacingStr && <span className={pacingColorClass}>; 序时达成 {pacingStr}</span>}
                     </span>
                 </div>
             );
@@ -872,28 +876,22 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 current: aggregateData(g.currentRows),
                 last: g.lastRows.length ? aggregateData(g.lastRows) : null,
                 year: g.yearRows.length ? aggregateData(g.yearRows) : null,
+                hasCurrentRows: g.currentRows.length > 0,
                 sampleCountry
             };
         }).sort((a, b) => b.current.sales_amount - a.current.sales_amount);
 
     }, [isOpen, type, plRowsForSubtable, selectedDimensions, periodMode]);
 
-    const groupedTargetsMap = useMemo<Map<string, AggregatedData>>(() => {
-        if (!isOpen || !period || targetRows.length === 0 || type === 'Inventory') return new Map<string, AggregatedData>();
-
-        // 周/日都要把月目标按天摊到各自的时间桶，否则日度会拿整月目标去比单日
-        if (isWeeklyMode || isDailyMode) {
-            return groupAllocatedTargetsByDimension(
-                targetRows,
-                selectedDimensions as (keyof TargetRow | 'year_month')[],
-                period.start,
-                period.end,
-                periodMode === 'day' ? 'day' : 'week'
-            );
-        }
-
-        return groupTargetsByDimension(targetRows, selectedDimensions as (keyof TargetRow | 'year_month')[], period.start, period.end, 1);
-    }, [isOpen, type, targetRows, period, selectedDimensions, periodMode]);
+    const groupedTargetsMap = useMemo(() => {
+        const result = new Map<string, DetailTarget>();
+        if (!isOpen || !period || !targetRows.length || type === "Inventory") return result;
+        const dimensions = selectedDimensions as (keyof TargetRow | "year_month")[];
+        const targets = groupAllocatedTargetsByDimension(targetRows, dimensions, period.start, period.end, periodMode, false);
+        const elapsed = through ? groupAllocatedTargetsByDimension(targetRows, dimensions, period.start, through, periodMode, false) : null;
+        for (const [key, target] of targets) result.set(key, { ...target, elapsed: elapsed?.get(key) });
+        return result;
+    }, [isOpen, type, targetRows, period, selectedDimensions, periodMode, through]);
 
     // --- 2. Inventory Logic ---
     const groupedInventoryRaw = useMemo(() => {
@@ -915,22 +913,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
             }));
         }
 
-        // Apply strict filter for 'Ghost Rows' in PL/Traffic Analysis
-        // If row has no sales/qty/ad_spend in CURRENT period, filter it out.
-        // This prevents items that only existed in last period from appearing as rows.
-        if (type !== 'Inventory') {
-            data = data.filter(group => {
-                if (!group.current) return false;
-                // Check if meaningful current data exists
-                const hasCurrentData = 
-                    group.current.sales_amount > 0 || 
-                    group.current.sales_quantity > 0 || 
-                    group.current.ad_spend > 0 ||
-                    group.current.clicks > 0;
-                
-                return hasCurrentData;
-            });
-        }
+        if (type !== "Inventory") data = data.filter(group => group.hasCurrentRows);
 
         if (Object.keys(dimFilters).length > 0) {
             data = data.filter(row => {
@@ -1014,15 +997,20 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
             const lastList = finalGroupedData.map(g => g.last).filter(Boolean);
             const yearList = finalGroupedData.map(g => g.year).filter(Boolean);
             const targetList = finalGroupedData.map(g => g.target).filter(Boolean);
+            const elapsedList = targetList.map(t => t.elapsed).filter(Boolean);
+            const hasDetailFilters = subtableBulkNormSet.size > 0 || Boolean(subtableQuickQ) || Object.values(dimFilters).some(values => Array.isArray(values) && values.length > 0);
+            const target = !hasDetailFilters && intervalTarget
+                ? { ...intervalTarget, elapsed: elapsedTarget }
+                : targetList.length ? { ...sumObj(targetList), elapsed: elapsedList.length ? sumObj(elapsedList) : null } : null;
 
-            return {
+            const actuals = !hasDetailFilters && intervalActuals ? intervalActuals : {
                 current: sumObj(currentList),
                 last: lastList.length > 0 ? sumObj(lastList as AggregatedData[]) : null,
                 year: yearList.length > 0 ? sumObj(yearList as AggregatedData[]) : null,
-                target: targetList.length > 0 ? sumObj(targetList as AggregatedData[]) : null
             };
+            return { ...actuals, target };
         }
-    }, [finalGroupedData, type]);
+    }, [finalGroupedData, type, intervalTarget, intervalActuals, elapsedTarget, subtableBulkNormSet, subtableQuickQ, dimFilters]);
 
     // --- 5. Column Config ---
     const columnConfig = useMemo(() => {
@@ -1235,10 +1223,10 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         return `${icon}${txt}`;
     };
 
-    const formatTargetForCopy = (curr: number, target: number, config: any): string | null => {
-        if (!target && target !== 0) return null;
+    const formatTargetForCopy = (curr: number, target: number, config: any, elapsed?: number): string | null => {
+        if (!(target > 0)) return null;
         const fmt = config.formatter;
-        const pct = target !== 0 ? curr / target : 0;
+        const pct = getAchievementRatio(curr, target) ?? 0;
         const isRate = !!config.isRateMetric;
         const defaultLabel = isDailyMode
             ? (config.reverseColor ? '日预算' : (isRate ? '目标' : '日目标'))
@@ -1247,14 +1235,12 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 : '目标';
         const label = config.targetLabel || defaultLabel;
         const valStr = fmt(target);
-        const pctStr = (pct * 100).toFixed(0) + '%';
+        const pctStr = showAchievement ? formatPercent(pct) : "—";
         if (isRate) {
             return `${label}: ${valStr} (${pctStr}; 距目标${formatTargetGapPctPoints(curr, target)})`;
         }
-        const pacingPct = (periodMode === 'month')
-            ? getPacingCompletionRatio(curr, target, pacingRatio)
-            : null;
-        const pacingExtra = pacingPct !== null ? `; 序时${(pacingPct * 100).toFixed(0)}%` : '';
+        const pacingPct = isRate ? null : getAchievementRatio(curr, elapsed);
+        const pacingExtra = pacingPct !== null ? `; 序时达成 ${formatPercent(pacingPct)}` : '';
         if (config.targetDisplayMode === 'both') return `${label}: ${valStr} (${pctStr}${pacingExtra})`;
         if (config.targetDisplayMode === 'value') return `${label}: ${valStr}`;
         return `${label}: ${pctStr}${pacingExtra}`;
@@ -1296,10 +1282,10 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         return `<span style="color:${color};font-family:ui-monospace,monospace;font-weight:600;">${escapeHtml(icon + txt)}</span>`;
     };
 
-    const targetBlockHtml = (curr: number, target: number, config: any, isTotalRow: boolean): string | null => {
-        if (!target && target !== 0) return null;
+    const targetBlockHtml = (curr: number, target: number, config: any, isTotalRow: boolean, elapsed?: number): string | null => {
+        if (!(target > 0)) return null;
         const fmt = config.formatter;
-        const pct = target !== 0 ? curr / target : 0;
+        const pct = getAchievementRatio(curr, target) ?? 0;
         const isReverse = !!config.reverseColor;
         const isRate = !!config.isRateMetric;
         let pctColor: string = COPY.slate500;
@@ -1315,7 +1301,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
             : '目标';
         const label = config.targetLabel || defaultLabel;
         const valStr = escapeHtml(fmt(target));
-        const pctStr = escapeHtml((pct * 100).toFixed(0) + '%');
+        const pctStr = showAchievement ? escapeHtml(formatPercent(pct)) : "—";
         const borderColor = isTotalRow ? COPY.slate300 : COPY.border;
         const tgtBase =
             `display:block;margin:0;padding:4px 0 0 0;border-top:1px solid ${borderColor};font-size:11px;color:${COPY.slate500};white-space:nowrap;text-align:center;line-height:1.45;`;
@@ -1328,11 +1314,9 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 `<span style="color:${pctColor};font-weight:700;font-family:ui-monospace,monospace;">(${pctStr}; 距目标${gap})</span></div>`;
         }
 
-        const pacingPct = (periodMode === 'month')
-            ? getPacingCompletionRatio(curr, target, pacingRatio)
-            : null;
+        const pacingPct = isRate ? null : getAchievementRatio(curr, elapsed);
         const pacingHtml = pacingPct !== null
-            ? escapeHtml(`; 序时${(pacingPct * 100).toFixed(0)}%`)
+            ? escapeHtml(`; 序时达成 ${formatPercent(pacingPct)}`)
             : '';
 
         if (config.targetDisplayMode === 'both') {
@@ -1356,7 +1340,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         current: AggregatedData | InventoryAggregated,
         last: AggregatedData | null | undefined,
         year: AggregatedData | null | undefined,
-        target: AggregatedData | null | undefined,
+        target: DetailTarget | null | undefined,
         col: any,
         structureVal: number | null,
         isInventory: boolean
@@ -1421,7 +1405,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 if (d) lines.push(`${yoyLabel}: ${d}`);
             }
             if (col.hasTarget && target && targetVal !== undefined) {
-                const t = formatTargetForCopy(currVal, targetVal, col);
+                const t = formatTargetForCopy(currVal, targetVal, col, target.elapsed?.[col.key as keyof AggregatedData]);
                 if (t) lines.push(t);
             }
         }
@@ -1433,7 +1417,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         current: AggregatedData | InventoryAggregated,
         last: AggregatedData | null | undefined,
         year: AggregatedData | null | undefined,
-        target: AggregatedData | null | undefined,
+        target: DetailTarget | null | undefined,
         col: any,
         structureVal: number | null,
         isInventory: boolean,
@@ -1545,7 +1529,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                 }
             }
             if (col.hasTarget && target && targetVal !== undefined) {
-                const tb = targetBlockHtml(currVal, targetVal, col, isTotalRow);
+                const tb = targetBlockHtml(currVal, targetVal, col, isTotalRow, target.elapsed?.[col.key as keyof AggregatedData]);
                 if (tb) blocks.push(tb);
             }
         }
@@ -1969,7 +1953,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         current: AggregatedData | InventoryAggregated, 
         last: AggregatedData | null | undefined, 
         year: AggregatedData | null | undefined, 
-        target: AggregatedData | null | undefined, 
+        target: DetailTarget | null | undefined,
         col: any, 
         showStructure: boolean, 
         structureVal: number | null, 
@@ -2078,7 +2062,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                         )}
                         {col.hasTarget && target && targetVal !== undefined && (
                             <div className={`mt-1 pt-1 ${isTotalRow ? 'border-t border-slate-200' : 'border-t border-slate-100'} w-full`}>
-                                {renderTarget(currVal, targetVal, col, col.formatter)}
+                                {renderTarget(currVal, targetVal, col, col.formatter, target.elapsed?.[col.key as keyof AggregatedData])}
                             </div>
                         )}
                     </>

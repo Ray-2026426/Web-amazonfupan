@@ -39,3 +39,15 @@ jobs:
           else
             node scripts/sync/inventory.mjs
           fi
+
+      - name: 失败时飞书告警
+        if: failure()
+        continue-on-error: true
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-feishu-alert.mjs \
+            --title "库存快照失败 $(date -u +%Y-%m-%d)" \
+            --level orange \
+            --body "$(printf '%s\n' '库存每日快照失败，表格 3 / 库存健康可能仍是旧数据。' '' "**日志**：${RUN_URL}")"

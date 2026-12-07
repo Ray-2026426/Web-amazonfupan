@@ -2,6 +2,7 @@
 export interface DataRow {
   id: string;
   date: string; // YYYY-MM-DD
+  granularity?: PeriodMode;
   country: string; 
   shop_name: string; // New: 店铺
   brand: string;

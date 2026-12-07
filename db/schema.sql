@@ -893,3 +893,88 @@ as $$
 $$;
 revoke all on function public.image_stats() from public, anon, authenticated;
 grant execute on function public.image_stats() to service_role;
+
+-- ASIN 缩略图按需读取，每个 ASIN 仅返回一个云端候选，不保存图片文件。
+create index if not exists idx_inventory_image_asin_date
+    on public.fact_inventory (upper(btrim(asin)), date desc)
+    where pic_url like 'https://%' and length(pic_url) <= 512;
+
+create index if not exists idx_uploaded_image_asin_import
+    on public.product_images (upper(btrim(asin)), import_id, id desc)
+    where image_url like 'https://%' and length(image_url) <= 2000;
+
+create or replace function public.lookup_product_image_urls(p_asins text[])
+returns table (asin text, image_url text)
+language sql stable security invoker
+set search_path = public
+as $$
+    with requested as (
+        select distinct upper(btrim(item)) as asin
+        from unnest(p_asins) as input(item)
+        where upper(btrim(item)) ~ '^[A-Z0-9]{10}$'
+        order by 1 limit 80
+    )
+    select r.asin, coalesce(uploaded.url, inventory.url)
+    from requested r
+    left join lateral (
+        select p.image_url as url
+        from public.product_images p
+        join public.product_image_imports b on b.id = p.import_id and b.active
+        where upper(btrim(p.asin)) = r.asin and p.image_url like 'https://%' and length(p.image_url) <= 2000
+        order by p.id desc limit 1
+    ) uploaded on true
+    left join lateral (
+        select f.pic_url as url
+        from public.fact_inventory f
+        where uploaded.url is null and upper(btrim(f.asin)) = r.asin and length(f.pic_url) <= 512
+          and f.pic_url like 'https://%'
+          and f.pic_url ~ '^https://(m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|image\.umaicloud\.com|image\.distributetop\.com)/'
+        order by f.date desc, f.total_onhand desc nulls last, f.sid, f.msku limit 1
+    ) inventory on true
+    where coalesce(uploaded.url, inventory.url) is not null;
+$$;
+revoke all on function public.lookup_product_image_urls(text[]) from public, anon, authenticated;
+grant execute on function public.lookup_product_image_urls(text[]) to service_role;
+
+-- 480 MB 总预算，应用批量写入在 460 MB 暂停，为单次写入和后台数据库操作留余量。
+create or replace function public.guard_dashboard_storage_capacity()
+returns trigger
+language plpgsql security invoker
+set search_path = public
+as $$
+declare
+    used_bytes bigint;
+begin
+    select pg_database_size(current_database()) +
+           coalesce(sum((o.metadata->>'size')::bigint),0)
+    into used_bytes from storage.objects o;
+    if used_bytes >= 460000000 then
+        raise exception 'Dashboard capacity guard: used % bytes, stop threshold 460000000, budget 480000000', used_bytes;
+    end if;
+    return null;
+end;
+$$;
+revoke all on function public.guard_dashboard_storage_capacity() from public, anon, authenticated;
+grant execute on function public.guard_dashboard_storage_capacity() to service_role;
+
+create or replace trigger guard_dashboard_inventory_capacity
+    before insert or update on public.fact_inventory
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_images_capacity
+    before insert or update on public.product_images
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_daily_capacity
+    before insert or update on public.fact_daily
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_weekly_capacity
+    before insert or update on public.fact_week
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_monthly_capacity
+    before insert or update on public.fact_month
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_target_capacity
+    before insert or update on public.target_rows
+    for each statement execute function public.guard_dashboard_storage_capacity();
+create or replace trigger guard_dashboard_product_links_capacity
+    before insert or update on public.product_links
+    for each statement execute function public.guard_dashboard_storage_capacity();

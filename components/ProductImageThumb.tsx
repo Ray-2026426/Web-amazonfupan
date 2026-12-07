@@ -1,6 +1,8 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageOff, X } from 'lucide-react';
 import { useEscClose } from './useEscClose';
+import { amazonImageUrl } from '../utils';
+import { createProductImageLoader, httpsImageUrl, normalizeImageAsin } from './productImageLoader';
 
 export const ImageLightbox = ({
     url,
@@ -36,81 +38,80 @@ export const ImageLightbox = ({
     );
 };
 
-/** 懒加载缩略图，点击放大 */
-export const ProductImageThumb = memo(function ProductImageThumb({
-    url,
-    onEnlarge,
-}: {
-    url: string;
-    onEnlarge: (url: string) => void;
-}) {
-    const hostRef = useRef<HTMLSpanElement>(null);
-    const [shouldLoad, setShouldLoad] = useState(false);
-    const [failed, setFailed] = useState(false);
+const ImageLookup = createContext<ReturnType<typeof createProductImageLoader> | null>(null);
+
+export function ProductImageProvider({ apiUrl, token, children }: { apiUrl: string; token?: string; children: React.ReactNode }) {
+    const load = useMemo(() => token ? createProductImageLoader(apiUrl, token) : null, [apiUrl, token]);
+    return <ImageLookup.Provider value={load}>{children}</ImageLookup.Provider>;
+}
+
+type ThumbProps = {
+    url?: string | null;
+    asin?: string;
+    label?: string;
+    onEnlarge?: (url: string) => void;
+};
+
+const Thumbnail: React.FC<ThumbProps> = ({ url, asin, label, onEnlarge }) => {
+    const load = useContext(ImageLookup);
+    const host = useRef<HTMLSpanElement>(null);
+    const [visible, setVisible] = useState(false);
+    const [failed, setFailed] = useState<string[]>([]);
+    const [remote, setRemote] = useState<{ load: typeof load; url: string | null }>();
+    const key = normalizeImageAsin(asin);
+    const fallback = amazonImageUrl(key);
+    const primary = httpsImageUrl(url);
+    const preferred = primary && primary !== fallback && !failed.includes(primary) ? primary : null;
+    const needsLookup = visible && key && load && !preferred;
 
     useEffect(() => {
-        const el = hostRef.current;
+        const el = host.current;
         if (!el) return;
-        if (typeof IntersectionObserver === 'undefined') {
-            setShouldLoad(true);
+        if (typeof IntersectionObserver === "undefined") {
+            setVisible(true);
             return;
         }
-        const io = new IntersectionObserver(
-            ([entry]) => {
-                if (entry.isIntersecting) {
-                    setShouldLoad(true);
-                    io.disconnect();
-                }
-            },
-            { rootMargin: '160px', threshold: 0.01 }
-        );
-        io.observe(el);
-        return () => io.disconnect();
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) { setVisible(true); observer.disconnect(); }
+        }, { rootMargin: "160px" });
+        observer.observe(el);
+        return () => observer.disconnect();
     }, []);
 
-    if (failed) {
-        return (
-            <span
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-dashed border-slate-200 bg-slate-50 text-slate-300"
-                title="图片无法加载"
-            >
-                <ImageOff className="h-3.5 w-3.5" />
-            </span>
-        );
-    }
+    useEffect(() => {
+        if (!needsLookup || !key || !load) return;
+        let current = true;
+        void load(key).then(value => { if (current) setRemote({ load, url: value }); });
+        return () => { current = false; };
+    }, [needsLookup, key, load]);
 
+    const waiting = Boolean(needsLookup && remote?.load !== load);
+    const remoteUrl = remote?.load === load ? remote?.url : null;
+    const candidate = visible && (preferred || (!waiting && [remoteUrl, fallback].find(src => src && !failed.includes(src))));
+    const description = label || asin || "商品";
+    const image = candidate && (
+        <img key={candidate} src={candidate} alt={description + "主图"} loading="lazy" decoding="async"
+            referrerPolicy="no-referrer" className="h-full w-full object-contain"
+            onError={() => setFailed(values => [...values, candidate])}
+            onLoad={event => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                if (naturalWidth <= 2 || naturalHeight <= 2) setFailed(values => [...values, candidate]);
+            }}
+        />
+    );
+    const empty = visible && !waiting && !candidate;
     return (
-        <span ref={hostRef} className="inline-flex shrink-0">
-            {shouldLoad ? (
-                <button
-                    type="button"
-                    className="h-8 w-8 overflow-hidden rounded border border-slate-200 bg-white shadow-sm transition-transform hover:scale-105 hover:ring-2 hover:ring-blue-300"
-                    title="点击放大"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onEnlarge(url);
-                    }}
-                >
-                    <img
-                        src={url}
-                        alt=""
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() => setFailed(true)}
-                        onLoad={(event) => {
-                            // 亚马逊对没有主图的 ASIN 会返回 43 字节的 1×1 透明 GIF（HTTP 200、不报错），
-                            // 不识别的话就是「一片空白」：当成加载失败处理，显示占位图标。
-                            if (event.currentTarget.naturalWidth <= 2 || event.currentTarget.naturalHeight <= 2) {
-                                setFailed(true);
-                            }
-                        }}
-                    />
-                </button>
-            ) : (
-                <span className="inline-block h-8 w-8 rounded border border-slate-100 bg-slate-50" />
-            )}
+        <span ref={host} className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-slate-200 bg-slate-50"
+            title={empty ? description + "暂无可用主图" : undefined}>
+            {candidate && onEnlarge ? (
+                <button type="button" className="h-full w-full" aria-label={"放大" + description + "主图"}
+                    onClick={event => { event.stopPropagation(); onEnlarge(candidate); }}>{image}</button>
+            ) : image}
+            {empty && <ImageOff role="img" aria-label="暂无可用主图" className="h-3.5 w-3.5 text-slate-400" />}
         </span>
     );
+};
+
+export const ProductImageThumb = memo(function ProductImageThumb(props: ThumbProps) {
+    return <Thumbnail key={(props.asin || "") + "|" + (props.url || "")} {...props} />;
 });
