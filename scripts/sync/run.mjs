@@ -212,6 +212,11 @@ const TEXT_FIELDS = ['country', 'shop_name', 'brand', 'manager', 'sub_category',
 /** 只取表里有的列，数值统一成 number（PostgREST 不收 undefined） */
 function pickRow(row, extra = {}) {
     const out = { ...extra };
+    // Preserve the existing snapshot when updating costs only.
+    out.market_metrics = row.market_metrics ?? Object.fromEntries(
+        ['ads_missing','stock_missing','sessions_status','page_views','bsr_rank','bsr_category','sub_rank','sub_rank_category','rank_date']
+            .filter(k => row[k] != null && row[k] !== '').map(k => [k, row[k]])
+    );
     for (const f of TEXT_FIELDS) out[f] = row[f] ?? '';
     for (const f of NUMERIC_FIELDS) out[f] = Number(row[f] ?? 0);
     return out;

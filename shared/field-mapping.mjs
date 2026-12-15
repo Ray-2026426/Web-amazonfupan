@@ -50,6 +50,11 @@ export const FIELD_MAPPINGS = [
   { web_field: 'platform_commission', web_label: '佣金费用', export_label: '佣金费用', lingxing_field: 'op.selling_fee', group: 'cost' },
 
   // 流量与库存
+  { web_field: 'page_views', web_label: '浏览量', export_label: '浏览量', lingxing_field: 'pp.page_views_total', group: 'traffic' },
+  { web_field: 'bsr_rank', web_label: '大类排名', export_label: '大类排名', lingxing_field: 'pp.cate_rank', group: 'traffic' },
+  { web_field: 'bsr_category', web_label: '大类名称', export_label: '大类名称', lingxing_field: 'pp.rank_category', group: 'traffic' },
+  { web_field: 'sub_rank', web_label: '小类排名', export_label: '小类排名', lingxing_field: 'pp.small_cate_rank[0].rank', group: 'traffic' },
+  { web_field: 'sub_rank_category', web_label: '小类名称', export_label: '小类名称', lingxing_field: 'pp.small_cate_rank[0].category', group: 'traffic' },
   { web_field: 'sessions', web_label: 'Sessions', export_label: 'Sessions-Total', lingxing_field: 'pp.sessions_total', group: 'traffic' },
   { web_field: 'fba_sellable_qty', web_label: 'FBA 可售', export_label: 'FBA-可售', lingxing_field: 'pp.afn_fulfillable_quantity', group: 'traffic' },
   { web_field: 'impressions', web_label: '展示', export_label: '展示', lingxing_field: 'pp.impressions', group: 'traffic' },

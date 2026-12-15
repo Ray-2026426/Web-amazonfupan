@@ -706,6 +706,7 @@ const checkMultiValueMatch = (rowValue: string, activeFilters: string[]): boolea
     if (activeFilters.includes('__NONE__')) return false; 
     if (activeFilters.length === 0) return true;
     if (!rowValue) return false;
+    if (activeFilters.includes(rowValue)) return true;
     
     const parts = rowValue.split(/[,，/]/).map(s => s.trim().toLowerCase());
     return parts.some(part => activeFilters.some(f => f.toLowerCase() === part));
@@ -732,8 +733,12 @@ export const hasPeriodCoverage = (rows: DataRow[], start: Date, end: Date, cutof
   const from = formatDate(start);
   const through = formatDate(end);
   const ends = new Map<string, string>();
+  const seen=new Set<string>();
   for (const row of rows) {
     if (row.date < from || row.date > through) continue;
+    const key=(row.granularity||granularity)+row.date;
+    if(seen.has(key))continue;
+    seen.add(key);
     const coveredEnd = rowCoverageEnd(row, cutoff, granularity);
     if (coveredEnd > through || coveredEnd < row.date) continue;
     if (coveredEnd > (ends.get(row.date) ?? "")) ends.set(row.date, coveredEnd);
@@ -935,6 +940,7 @@ export const aggregatedFromCloud = (agg: Record<string, unknown> | null | undefi
 export const aggregateData = (rows: DataRow[]): AggregatedData => {    const agg = { ...initialAggregated };
     let ratingSum = 0;
     let ratingCount = 0;
+    const latest = new Map<string, DataRow>();
 
     rows.forEach(row => {
         agg.sales_quantity += row.sales_quantity;
@@ -965,23 +971,21 @@ export const aggregateData = (rows: DataRow[]): AggregatedData => {    const agg
         agg.natural_clicks += row.natural_clicks;
         agg.fba_international_fee = (agg.fba_international_fee || 0) + (row.fba_international_fee || 0);
         
-        if (row.rating > 0) {
+        if(row.sessions_status !== 'cost_only'){
+            const id = row.country+'|'+row.shop_name+'|'+(row.child_asin||row.id);
+            if ((latest.get(id)?.date ?? '') <= row.date) latest.set(id,row);
+        }
+    });
+    // Ratings, reviews and stock are snapshots, never daily flows.
+    latest.forEach(row=>{
+        if (row.rating > 0 && row.review_count > 0) {
             ratingSum += row.rating * row.review_count; 
             ratingCount += row.review_count;
         }
-        agg.review_count += row.review_count;
+        agg.review_count += row.review_count || 0;
+        agg.fba_sellable_qty += row.fba_sellable_qty || 0;
     });
     
-    // For Stock, use snapshot of last day in the range
-    if (rows.length > 0) {
-        const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
-        const lastRow = sorted[sorted.length - 1];
-        const lastDate = lastRow.date;
-        // Sum stock for all rows on that last day
-        const lastDayRows = rows.filter(r => r.date === lastDate);
-        agg.fba_sellable_qty = lastDayRows.reduce((sum, r) => sum + r.fba_sellable_qty, 0);
-    }
-
     agg.gross_margin = agg.sales_amount > 0 ? agg.gross_profit / agg.sales_amount : 0;
     agg.avg_ticket = agg.sales_quantity > 0 ? agg.sales_amount / agg.sales_quantity : 0;
     agg.average_rating = ratingCount > 0 ? ratingSum / ratingCount : 0;

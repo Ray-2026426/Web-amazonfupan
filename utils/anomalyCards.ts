@@ -118,7 +118,7 @@ const keyOf = (dimension: AnomalyDimension, row: DataRow): string => {
         const country = (row.country || '').trim() || '未知站点';
         return `${category}||${country}`;
     }
-    return (row.parent_asin || row.child_asin || '').trim() || '未识别父体';
+    return JSON.stringify([row.country,(row.parent_asin || row.child_asin || '').trim() || '未识别父体']);
 };
 
 const marginOf = (sales: number, profit: number) => (sales > 0 ? profit / sales : 0);
@@ -232,7 +232,7 @@ function present(dimension: AnomalyDimension, key: string, current: Totals): { t
     return {
         title: current.name || parent,
         subtitle: `父体 ${parent}${place}`,
-        focus: { parentAsins: parent },
+        focus: { parentAsins: parent, countries: current.country },
     };
 }
 

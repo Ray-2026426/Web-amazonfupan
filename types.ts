@@ -18,7 +18,22 @@ export interface DataRow {
   sales_amount: number;
   gross_profit: number;
   fba_sellable_qty: number;
-  sessions: number; // Field 19: Sessions-Tot
+  sessions: number;
+  sessions_status?: 'reported' | 'missing' | 'pending' | 'cost_only';
+  page_views?: number;
+  bsr_rank?: number;
+  bsr_category?: string;
+  sub_rank?: number;
+  sub_rank_category?: string;
+  rank_date?: string;
+  sub_rank_date?: string;
+  processDays?: ProcessDay[];
+  ads_missing?: boolean;
+  stock_missing?: boolean;
+  traffic_conflict?: boolean;
+  traffic_source?: 'lingxing-mcp';
+  rank_change?: number;
+  sub_rank_change?: number;
   
   // Costs (Absolute values for aggregation)
   first_mile_cost: number;
@@ -59,6 +74,9 @@ export interface DataRow {
    */
   fba_international_fee?: number;
 }
+
+export type ProcessDay = Pick<DataRow, 'date'|'sales_quantity'|'sessions'|'sessions_status'> &
+  Partial<Pick<DataRow, 'rating'|'review_count'|'ad_spend'|'ad_sales'|'ad_orders'|'clicks'|'impressions'|'order_quantity'|'ads_missing'>>;
 
 export interface TargetRow {
   // Dimensions
@@ -384,6 +402,11 @@ export interface ActionItem {
     status: ActionStatus;
     createdAt: number;
     sourceRuleId: string;
+    scope?: string;
+    evidence?: string;
+    acceptance?: string;
+    productKey?: string;
+    signalTitle?: string;
     baselineFilters?: FilterState;
     baselineGrossProfit?: number;
     latestGrossProfit?: number;

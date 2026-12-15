@@ -71,7 +71,7 @@ const toQuery = (mode: PeriodMode, filters: FilterState): string => {
 export const syncViewToUrl = (mode: PeriodMode, filters: FilterState) => {
     const query = toQuery(mode, filters);
     const current = window.location.search.replace(/^\?/, '');
-    if (current === query) return;
+    if (current === query || window.location.protocol === 'file:') return;
     window.history.pushState({ ...window.history.state, dshView: true }, '', `${window.location.pathname}?${query}`);
 };
 

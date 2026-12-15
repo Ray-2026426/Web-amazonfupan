@@ -177,6 +177,10 @@ alter table fact_week enable row level security;
 revoke all on table fact_week from anon, authenticated;
 grant select, insert, update, delete on table fact_week to service_role;
 
+alter table fact_daily add column if not exists market_metrics jsonb;
+alter table fact_month add column if not exists market_metrics jsonb;
+alter table fact_week add column if not exists market_metrics jsonb;
+
 -- 兼容视图：api/trend.js、api/export.js、serverless/supabase.js 继续读取 v_fact_month / v_fact_week
 create or replace view v_fact_month as
 select
@@ -185,7 +189,7 @@ select
     fba_fee, refund_cost, platform_commission, ad_spend, ad_sales, ad_orders,
     sp_spend, sp_sales, sd_spend, sd_sales, sb_spend, sb_sales, sbv_spend, sbv_sales,
     impressions, clicks, natural_orders, natural_clicks, review_count, fba_sellable_qty, rating,
-    order_quantity, fba_international_fee
+    order_quantity, fba_international_fee, market_metrics
 from fact_month;
 
 create or replace view v_fact_week as
@@ -195,7 +199,7 @@ select
     fba_fee, refund_cost, platform_commission, ad_spend, ad_sales, ad_orders,
     sp_spend, sp_sales, sd_spend, sd_sales, sb_spend, sb_sales, sbv_spend, sbv_sales,
     impressions, clicks, natural_orders, natural_clicks, review_count, fba_sellable_qty, rating,
-    order_quantity, fba_international_fee
+    order_quantity, fba_international_fee, market_metrics
 from fact_week;
 
 -- 每次同步的审计记录（前端据此显示「数据截至日 / 上次同步」
@@ -494,7 +498,7 @@ begin
         fba_sellable_qty, sessions, first_mile_cost, procurement_cost, storage_fee,
         fba_fee, refund_cost, platform_commission, ad_spend, ad_sales, ad_orders,
         sp_spend, sp_sales, sd_spend, sd_sales, sb_spend, sb_sales, sbv_spend, sbv_sales,
-        impressions, clicks, natural_orders, natural_clicks, rating, review_count, fba_international_fee
+        impressions, clicks, natural_orders, natural_clicks, rating, review_count, fba_international_fee, market_metrics
     )
     select
         p_date, r.sid, r.asin, p_currency, r.country, r.shop_name, r.brand, r.manager, r.sub_category,
@@ -502,7 +506,7 @@ begin
         r.fba_sellable_qty, r.sessions, r.first_mile_cost, r.procurement_cost, r.storage_fee,
         r.fba_fee, r.refund_cost, r.platform_commission, r.ad_spend, r.ad_sales, r.ad_orders,
         r.sp_spend, r.sp_sales, r.sd_spend, r.sd_sales, r.sb_spend, r.sb_sales, r.sbv_spend, r.sbv_sales,
-        r.impressions, r.clicks, r.natural_orders, r.natural_clicks, r.rating, r.review_count, r.fba_international_fee
+        r.impressions, r.clicks, r.natural_orders, r.natural_clicks, r.rating, r.review_count, r.fba_international_fee, r.market_metrics
     from jsonb_to_recordset(p_rows) as r (
         date date, sid text, asin text, country text, shop_name text, brand text,
         manager text, sub_category text, parent_asin text, product_name text,
@@ -514,7 +518,7 @@ begin
         sd_spend numeric, sd_sales numeric, sb_spend numeric, sb_sales numeric,
         sbv_spend numeric, sbv_sales numeric, impressions numeric, clicks numeric,
         natural_orders numeric, natural_clicks numeric, rating numeric, review_count numeric,
-        fba_international_fee numeric
+        fba_international_fee numeric, market_metrics jsonb
     );
     get diagnostics inserted_count = row_count;
     if inserted_count <> jsonb_array_length(p_rows) then
@@ -567,7 +571,7 @@ begin
             storage_fee, fba_fee, refund_cost, platform_commission, ad_spend, ad_sales, ad_orders,
             sp_spend, sp_sales, sd_spend, sd_sales, sb_spend, sb_sales, sbv_spend, sbv_sales,
             impressions, clicks, natural_orders, natural_clicks, review_count, fba_sellable_qty, rating,
-            fba_international_fee, updated_at
+            fba_international_fee, market_metrics, updated_at
         )
         select
             to_char(date, 'YYYY-MM') as period,
@@ -590,6 +594,23 @@ begin
             (array_agg(fba_sellable_qty order by date desc))[1],
             (array_agg(rating order by date desc))[1],
             sum(fba_international_fee),
+            jsonb_strip_nulls(jsonb_build_object(
+                'ads_missing', bool_or((market_metrics->>'ads_missing')::boolean),
+                'stock_missing', (array_agg(market_metrics->'stock_missing' order by date desc))[1],
+                'bsr_rank', (array_agg(market_metrics->'bsr_rank' order by date desc) filter (where market_metrics ? 'bsr_rank'))[1],
+                'bsr_category', (array_agg(market_metrics->'bsr_category' order by date desc) filter (where market_metrics ? 'bsr_rank'))[1],
+                'rank_date', max(date) filter (where market_metrics ? 'bsr_rank'),
+                'sub_rank', (array_agg(market_metrics->'sub_rank' order by date desc) filter (where market_metrics ? 'sub_rank'))[1],
+                'sub_rank_category', (array_agg(market_metrics->'sub_rank_category' order by date desc) filter (where market_metrics ? 'sub_rank'))[1],
+                'sub_rank_date', max(date) filter (where market_metrics ? 'sub_rank'),
+                'page_views', case when bool_and(coalesce(market_metrics ? 'page_views',false)
+                    or coalesce(market_metrics->>'sessions_status'='cost_only',false))
+                    then sum((market_metrics->>'page_views')::numeric) end,
+                'sessions_status', case
+                    when bool_or(market_metrics->>'sessions_status' in ('missing','pending')
+                        or (coalesce(sessions,0)=0 and sales_quantity>0)) then 'pending'
+                    when bool_and(coalesce(market_metrics->>'sessions_status'='cost_only',false)) then 'cost_only'
+                    else 'reported' end)),
             now()
         from fact_daily
         where currency = p_currency and to_char(date, 'YYYY-MM') = any(v_months)
@@ -608,7 +629,7 @@ begin
             storage_fee, fba_fee, refund_cost, platform_commission, ad_spend, ad_sales, ad_orders,
             sp_spend, sp_sales, sd_spend, sd_sales, sb_spend, sb_sales, sbv_spend, sbv_sales,
             impressions, clicks, natural_orders, natural_clicks, review_count, fba_sellable_qty, rating,
-            fba_international_fee, updated_at
+            fba_international_fee, market_metrics, updated_at
         )
         select
             bw.period, bw.week_start,
@@ -631,6 +652,23 @@ begin
             (array_agg(f.fba_sellable_qty order by f.date desc))[1],
             (array_agg(f.rating order by f.date desc))[1],
             sum(f.fba_international_fee),
+            jsonb_strip_nulls(jsonb_build_object(
+                'ads_missing', bool_or((f.market_metrics->>'ads_missing')::boolean),
+                'stock_missing', (array_agg(f.market_metrics->'stock_missing' order by f.date desc))[1],
+                'bsr_rank', (array_agg(f.market_metrics->'bsr_rank' order by f.date desc) filter (where f.market_metrics ? 'bsr_rank'))[1],
+                'bsr_category', (array_agg(f.market_metrics->'bsr_category' order by f.date desc) filter (where f.market_metrics ? 'bsr_rank'))[1],
+                'rank_date', max(f.date) filter (where f.market_metrics ? 'bsr_rank'),
+                'sub_rank', (array_agg(f.market_metrics->'sub_rank' order by f.date desc) filter (where f.market_metrics ? 'sub_rank'))[1],
+                'sub_rank_category', (array_agg(f.market_metrics->'sub_rank_category' order by f.date desc) filter (where f.market_metrics ? 'sub_rank'))[1],
+                'sub_rank_date', max(f.date) filter (where f.market_metrics ? 'sub_rank'),
+                'page_views', case when bool_and(coalesce(f.market_metrics ? 'page_views',false)
+                    or coalesce(f.market_metrics->>'sessions_status'='cost_only',false))
+                    then sum((f.market_metrics->>'page_views')::numeric) end,
+                'sessions_status', case
+                    when bool_or(f.market_metrics->>'sessions_status' in ('missing','pending')
+                        or (coalesce(f.sessions,0)=0 and f.sales_quantity>0)) then 'pending'
+                    when bool_and(coalesce(f.market_metrics->>'sessions_status'='cost_only',false)) then 'cost_only'
+                    else 'reported' end)),
             now()
         from fact_daily f
         cross join lateral public.business_week_info(f.date) bw
@@ -693,6 +731,11 @@ insert into field_mappings (web_field, export_label, lingxing_field) values
     ('storage_fee', '仓储费用', 'op.fba_storage_fee'),
     ('procurement_cost', '采购费用', 'op.purchase_costs'),
     ('platform_commission', '佣金费用', 'op.selling_fee'),
+    ('page_views', '浏览量', 'pp.page_views_total'),
+    ('bsr_rank', '大类排名', 'pp.cate_rank'),
+    ('bsr_category', '大类名称', 'pp.rank_category'),
+    ('sub_rank', '小类排名', 'pp.small_cate_rank[0].rank'),
+    ('sub_rank_category', '小类名称', 'pp.small_cate_rank[0].category'),
     ('sessions', 'Sessions-Total', 'pp.sessions_total'),
     ('fba_sellable_qty', 'FBA-可售', 'pp.afn_fulfillable_quantity'),
     ('impressions', '展示', 'pp.impressions'),

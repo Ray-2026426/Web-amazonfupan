@@ -12,9 +12,9 @@ const StockHealth = lazyWithRetry(() => import('./StockHealth').then(m => ({ def
 type TabId = 'cards' | 'waterfall' | 'matrix' | 'stock';
 
 const TABS: { id: TabId; label: string; hint: string }[] = [
-    { id: 'cards', label: '异常卡片', hint: '谁在变好、谁在变差' },
+    { id: 'cards', label: '异常卡片', hint: '过程预警与结果变化' },
     { id: 'waterfall', label: '毛利瀑布', hint: '钱是在哪一层漏掉的' },
-    { id: 'matrix', label: '指标矩阵', hint: '单品按天的冷热' },
+    { id: 'matrix', label: '指标矩阵', hint: '所选周期的商品表现' },
     { id: 'stock', label: '库存健康', hint: '可售天数够不够' },
 ];
 
@@ -36,11 +36,12 @@ export const DiagnoseWorkbench: React.FC<{
     lastRows: DataRow[];
     yearRows: DataRow[];
     rows: DataRow[];
+    dayCount:number; through:string; daily:boolean; processBoard:React.ReactNode;
     imageLookup: ProductImageLookup | null;
     onOpenCard: (card: AnomalyCard) => void;
     onFocusAsin: (asin: string) => void;
     onPickDay: (asin: string, date: string) => void;
-}> = ({ current, last, currentRows, lastRows, yearRows, rows, imageLookup, onOpenCard, onFocusAsin, onPickDay }) => {
+}> = ({ current, last, currentRows, lastRows, yearRows, rows, dayCount, through, daily, processBoard, imageLookup, onOpenCard, onFocusAsin, onPickDay }) => {
     const [tab, setTab] = useState<TabId>(readTab);
     const select = (next: TabId) => {
         setTab(next);
@@ -49,38 +50,39 @@ export const DiagnoseWorkbench: React.FC<{
 
     return (
         <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
+            <div className="tl-diag-tabs">
                 {TABS.map(item => (
                     <button
                         key={item.id}
                         type="button"
                         onClick={() => select(item.id)}
-                        className={`rounded-xl border px-3 py-2 text-left transition ${tab === item.id ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
+                        aria-pressed={tab===item.id} title={item.hint}
                     >
-                        <span className="block text-xs font-bold">{item.label}</span>
-                        <span className={`block text-[10px] ${tab === item.id ? 'text-slate-300' : 'text-slate-400'}`}>{item.hint}</span>
+                        {item.label}
                     </button>
                 ))}
             </div>
 
             {tab === 'cards' && (
+                <>{processBoard}
                 <AnomalyCardBoard
                     currentRows={currentRows}
                     lastRows={lastRows}
                     yearRows={yearRows}
                     imageLookup={imageLookup}
                     onOpen={onOpenCard}
-                />
+                /></>
             )}
-            {tab === 'waterfall' && (
+            {tab === 'waterfall' && !last && <p className="p-5 text-sm">本期或上期不完整，暂不分解毛利变化。可查看异常卡片中的过程预警。</p>}
+            {tab === 'waterfall' && last && (
                 <Suspense fallback={null}>
                     <ProfitWaterfall current={current} last={last} currentRows={currentRows} lastRows={lastRows} onFocusAsin={onFocusAsin} />
                 </Suspense>
             )}
-            {tab === 'matrix' && <MetricMatrix rows={rows} onPick={onPickDay} />}
+            {tab === 'matrix' && <MetricMatrix rows={rows} onPick={daily?onPickDay:undefined} />}
             {tab === 'stock' && (
                 <Suspense fallback={null}>
-                    <StockHealth rows={rows} imageLookup={imageLookup || undefined} onFocusAsin={onFocusAsin} />
+                    <StockHealth rows={rows} dayCount={dayCount} through={through} imageLookup={imageLookup || undefined} onFocusAsin={onFocusAsin} />
                 </Suspense>
             )}
         </div>

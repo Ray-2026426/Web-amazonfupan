@@ -6,7 +6,7 @@ import { ImageLightbox, ProductImageThumb } from './ProductImageThumb';
 import { DataTable } from './DataTable';
 
 interface StockHealthProps {
-    rows: DataRow[];
+    rows: DataRow[]; dayCount:number; through:string;
     imageLookup?: ProductImageLookup;
     /** 点 ASIN 时聚焦到该实体（全站过滤 + 面包屑） */
     onFocusAsin?: (asin: string) => void;
@@ -30,30 +30,25 @@ type StockRow = {
 const DAY_MS = 86400000;
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 
-/** 可售天数 = 最新可售库存 ÷ 近 28 天日均销量；没有销量记为无穷（积压） */
+/** 可售天数 = 最新可售库存 ÷ 区间日均销量；没有销量记为无穷（积压） */
 const BUCKETS: Record<Bucket, { label: string; chip: string; dot: string; hint: string }> = {
-    risk: { label: '断货风险', chip: 'bg-rose-50 text-rose-700 ring-rose-100', dot: 'bg-rose-500', hint: '不足 21 天' },
-    warn: { label: '需要补货', chip: 'bg-amber-50 text-amber-700 ring-amber-100', dot: 'bg-amber-500', hint: '21–45 天' },
-    ok: { label: '健康', chip: 'bg-emerald-50 text-emerald-700 ring-emerald-100', dot: 'bg-emerald-500', hint: '45–90 天' },
+    risk: { label: '断货风险', chip: 'bg-rose-50 text-rose-700 ring-rose-100', dot: 'bg-rose-500', hint: '不足 7 天' },
+    warn: { label: '需要补货', chip: 'bg-amber-50 text-amber-700 ring-amber-100', dot: 'bg-amber-500', hint: '7–14 天' },
+    ok: { label: '健康', chip: 'bg-emerald-50 text-emerald-700 ring-emerald-100', dot: 'bg-emerald-500', hint: '14–90 天' },
     over: { label: '积压', chip: 'bg-slate-100 text-slate-600 ring-slate-200', dot: 'bg-slate-400', hint: '90 天以上' },
 };
 
-export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onFocusAsin }) => {
+export const StockHealth: React.FC<StockHealthProps> = ({ rows, dayCount, through, imageLookup, onFocusAsin }) => {
     const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
     const { list, counts, maxDate } = useMemo(() => {
-        if (rows.length === 0) return { list: [] as StockRow[], counts: { risk: 0, warn: 0, ok: 0, over: 0 }, maxDate: '' };
+        if (!dayCount || rows.length === 0) return { list: [] as StockRow[], counts: { risk: 0, warn: 0, ok: 0, over: 0 }, maxDate: '' };
 
-        const maxDate = rows.reduce((latest, row) => (row.date > latest ? row.date : latest), '');
-        const windowStart = iso(new Date(Date.parse(`${maxDate}T00:00:00Z`) - 27 * DAY_MS));
-        // 按「窗口内实际有数据的天数」算日均：只选了半个月时，不能拿 28 天做分母
-        const windowDates = new Set<string>();
-        for (const row of rows) if (row.date >= windowStart) windowDates.add(row.date);
-        const windowDays = Math.max(1, windowDates.size);
-
+        const maxDate = through;
+        const windowDays = dayCount;
         const map = new Map<string, { asin: string; name: string; shop: string; qty: number; stock: number; stockDate: string }>();
         for (const row of rows) {
-            if (row.date < windowStart) continue;
-            const key = `${row.shop_name}|${row.child_asin}`;
+            if(row.sessions_status==='cost_only' || row.stock_missing || row.fba_sellable_qty==null) continue;
+            const key = `${row.country}|${row.shop_name}|${row.child_asin}`;
             const existing = map.get(key) || { asin: row.child_asin, name: row.product_name || row.child_asin, shop: row.shop_name || '', qty: 0, stock: 0, stockDate: '' };
             existing.qty += Number(row.sales_quantity) || 0;
             // 库存是快照：取窗口内最新一天的值
@@ -69,7 +64,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onF
         for (const [key, item] of map) {
             const avgDaily = item.qty / windowDays;
             const days = avgDaily > 0 ? item.stock / avgDaily : Number.POSITIVE_INFINITY;
-            const bucket: Bucket = !Number.isFinite(days) ? 'over' : days < 21 ? 'risk' : days < 45 ? 'warn' : days <= 90 ? 'ok' : 'over';
+            const bucket: Bucket = !Number.isFinite(days) ? 'over' : days < 7 ? 'risk' : days < 14 ? 'warn' : days <= 90 ? 'ok' : 'over';
             counts[bucket] += 1;
             list.push({
                 key,
@@ -77,7 +72,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onF
                 name: item.name,
                 shop: item.shop,
                 stock: item.stock,
-                stockDate: item.stockDate,
+                stockDate: through,
                 avgDaily: Number(avgDaily.toFixed(2)),
                 days,
                 sellOutDate: Number.isFinite(days) ? iso(new Date(Date.parse(`${maxDate}T00:00:00Z`) + days * DAY_MS)) : '',
@@ -86,13 +81,13 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onF
         }
         list.sort((a, b) => (a.days === b.days ? b.stock - a.stock : a.days - b.days));
         return { list, counts, maxDate };
-    }, [rows]);
+    }, [rows,dayCount,through]);
 
     if (!list.length) {
         return (
             <section id="stock" className="rounded-3xl border border-white/80 bg-white/90 p-5 shadow-[0_20px_60px_-45px_rgba(15,23,42,0.5)] backdrop-blur-xl">
                 <h2 className="flex items-center gap-2 text-base font-bold text-slate-800"><Boxes className="h-4 w-4 text-sky-500" />库存健康</h2>
-                <p className="mt-1 text-xs text-slate-500">当前区间没有可售库存数据（需要云端日明细；本地周报/月报不含库存快照）。</p>
+                <p className="mt-1 text-xs text-slate-500">当前区间覆盖不完整或缺少可售库存。</p>
             </section>
         );
     }
@@ -104,7 +99,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onF
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h2 className="flex items-center gap-2 text-base font-bold text-slate-800"><Boxes className="h-4 w-4 text-sky-500" />库存健康</h2>
-                    <p className="mt-1 text-xs text-slate-500">可售天数 = 可售库存 ÷ 近 28 天日均销量（截至 {maxDate}）。红色表示按当前速度不足 21 天就会卖完。</p>
+                    <p className="mt-1 text-xs text-slate-500">可售天数 = 可售库存 ÷ 区间日均销量（截至 {maxDate}）。红色表示按当前速度不足 7 天就会卖完。</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {(['risk', 'warn', 'ok', 'over'] as Bucket[]).map(bucket => (
@@ -119,7 +114,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, imageLookup, onF
             {counts.risk > 0 && (
                 <div className="mt-3 flex items-start gap-2 rounded-2xl border border-rose-100 bg-rose-50/70 px-3 py-2 text-[11px] text-rose-700">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{counts.risk} 个 ASIN 会在 21 天内卖完，优先安排补货；{counts.over} 个 ASIN 超过 90 天，占用资金可考虑清货。</span>
+                    <span>{counts.risk} 个 ASIN 会在 7 天内卖完，优先安排补货；{counts.over} 个 ASIN 超过 90 天，占用资金可考虑清货。</span>
                 </div>
             )}
 

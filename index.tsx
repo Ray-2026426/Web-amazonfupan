@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom/client';
 import './styles/tailwind.css';
 import './index.css';
 import './dark-theme.css';
+import './styles/workspace.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { applyAppSettings, loadAppSettings } from './components/appSettings';

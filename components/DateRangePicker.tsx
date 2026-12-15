@@ -8,6 +8,7 @@ interface DateRangePickerProps {
     startDate: string;
     endDate: string;
     periodMode: PeriodMode;
+    canUseDay?:boolean;
     onChange: (start: string, end: string, mode: PeriodMode) => void;
 }
 
@@ -59,7 +60,7 @@ const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date
     ];
 };
 
-export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange }) => {
+export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange, canUseDay=true }) => {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<PeriodMode>(periodMode);
     const [pendingStart, setPendingStart] = useState<Date | null>(null);
@@ -119,10 +120,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
     const triggerText = `${startIso} → ${endIso}`;
 
     return (
-        <div className="relative" ref={rootRef}>
+        <div className="tl-calendar relative" ref={rootRef}>
             <button
                 type="button"
-                onClick={() => setOpen(value => !value)}
+                aria-expanded={open} onClick={() => setOpen(value => !value)}
                 className="flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-700 bg-slate-900/70 px-3 py-2.5 text-left transition hover:border-sky-500/60"
             >
                 <span className="flex min-w-0 items-center gap-2">
@@ -135,7 +136,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
             </button>
 
             {open && (
-                <div className="absolute bottom-full left-0 z-[60] mb-2 flex w-[280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:w-[520px] sm:flex-row">
+                <div className="tl-picker absolute top-full left-0 z-[60] mt-2 flex w-[280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:w-[520px] sm:flex-row">
                     {/* 左栏：粒度 + 快捷区间 */}
                     <div className="flex shrink-0 gap-1 border-b border-slate-100 p-2 sm:w-32 sm:flex-col sm:border-b-0 sm:border-r">
                         <div className="flex gap-1 sm:flex-col sm:gap-0.5">
@@ -143,7 +144,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                                 <button
                                     key={value}
                                     type="button"
-                                    onClick={() => { setMode(value); setPendingStart(null); }}
+                                    disabled={value==='day'&&!canUseDay} onClick={() => { setMode(value); setPendingStart(null); }}
                                     className={`flex-1 rounded-lg px-2 py-1.5 text-left text-xs font-medium transition sm:flex-none ${mode === value ? 'bg-sky-50 text-sky-700' : 'text-slate-600 hover:bg-slate-50'}`}
                                 >
                                     {label}

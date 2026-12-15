@@ -48,6 +48,14 @@ test('父体毛利大幅下滑记为异常差，放量且利润上升记为异�
     assert.equal(good.title, '变好款');
 });
 
+test('同父体不同站点的毛利变化方向不能互相抵消',()=>{
+  const board=buildAnomalyCards({dimension:'parent',
+    currentRows:[row({gross_profit:0}),row({country:'英国',gross_profit:800})],
+    lastRows:[row({}),row({country:'英国'})]});
+  assert.equal(board.cards.length,2);
+  assert.equal(board.cards.find(r=>r.focus.countries==='美国').polarity,'bad');
+});
+
 test('负责人维度按人汇总，不把同一个人拆开', () => {
     const board = buildAnomalyCards({
         dimension: 'manager',

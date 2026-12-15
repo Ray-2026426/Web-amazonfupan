@@ -48,8 +48,9 @@ test('映射路径解析支持数组、下标、层级与按销量取最大', ()
   assert.equal(resolveField(row, 'price_list[].local_name@max(volume)'), '大号');
   assert.equal(resolveField(row, 'categories[]@level(2)'), 'A分类');
   assert.equal(resolveField(row, 'not_exists[]'), '');
-  // 37 个字段全部有默认映射（8 个基础信息 + 12 个销量收入成本 + 8 个流量 + 11 个广告）
-  assert.equal(Object.keys(DEFAULT_FIELD_PATHS).length, 37);
+  assert.equal(Object.keys(DEFAULT_FIELD_PATHS).length, 42);
+  assert.equal(DEFAULT_FIELD_PATHS.bsr_rank, 'pp.cate_rank');
+  assert.equal(DEFAULT_FIELD_PATHS.sub_rank, 'pp.small_cate_rank[0].rank');
   assert.equal(DEFAULT_FIELD_PATHS.gross_profit, 'op.gross_profit');
   assert.equal(DEFAULT_FIELD_PATHS.sales_amount, 'pp.amount');
 });

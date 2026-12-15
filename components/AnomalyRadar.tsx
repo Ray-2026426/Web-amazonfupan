@@ -52,7 +52,7 @@ export const AnomalyRadar: React.FC<{
         ? { label: '需立即处理', tone: 'bg-rose-600', text: 'text-rose-700', ring: 'ring-rose-200', bg: 'bg-rose-50' }
         : status === 'warning'
             ? { label: '需关注', tone: 'bg-amber-500', text: 'text-amber-700', ring: 'ring-amber-200', bg: 'bg-amber-50' }
-            : { label: '表现正常', tone: 'bg-emerald-600', text: 'text-emerald-700', ring: 'ring-emerald-200', bg: 'bg-emerald-50' };
+            : { label: core.attainment==null && core.yoy==null && core.mom==null?'待对比':'毛利未预警', tone: 'bg-emerald-600', text: 'text-emerald-700', ring: 'ring-emerald-200', bg: 'bg-emerald-50' };
 
     const serial = useMemo(() => {
         const seed = `${periodLabel || ''}${findings.length}${core.value.toFixed(0)}`;
@@ -102,7 +102,7 @@ export const AnomalyRadar: React.FC<{
                         tone={core.value < 0 ? 'bad' : 'neutral'}
                     />
                     <MetricCell
-                        label="目标达成"
+                        label="序时目标达成"
                         value={core.attainment === null ? '—' : pct(core.attainment)}
                         tone={core.attainment === null ? 'neutral' : core.attainment >= 0.9 ? 'good' : 'bad'}
                     />

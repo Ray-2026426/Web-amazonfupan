@@ -1,10 +1,10 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { FilterState, DataRow, InventoryRow, TargetRow, FilterSnapshot, PeriodMode } from '../types';
-import { Filter, User, Tag, Layers, Box, Hash, Globe, ChevronDown, Check, Search, XCircle, Store, ShoppingBag, CalendarRange, AlertCircle, CalendarClock, Calendar, BookOpen, X, CalendarDays, History, Square, Save, Bookmark, Trash2, MoreHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Filter, User, Tag, Layers, Box, Hash, Globe, ChevronDown, Check, Search, XCircle, Store, ShoppingBag, CalendarRange, AlertCircle, CalendarClock, Calendar, BookOpen, X, CalendarDays, History, Square, Save, Bookmark, Trash2, MoreHorizontal } from 'lucide-react';
 import { getISOWeekDateRange, formatDate, periodModeName, periodModeShort } from '../utils';
 import { useEscClose } from './useEscClose';
-import { DateRangePicker } from './DateRangePicker';
+
 import { saveSnapshot, loadSnapshots, deleteSnapshot, renameSnapshot } from '../utils/filterSnapshots';
 
 interface SidebarProps {
@@ -15,8 +15,7 @@ interface SidebarProps {
   setFilters: React.Dispatch<React.SetStateAction<FilterState>>;
   warnings?: string[]; 
   periodMode?: PeriodMode;
-  /** 统一的时间范围入口：日/周/月三态 + 快捷区间 + 双月日历 */
-  onRangeChange: (startDate: string, endDate: string, mode: PeriodMode) => void;
+  onClearFocus:()=>void;
   onLoadSnapshot?: (snapshot: FilterSnapshot) => void;
 }
 
@@ -25,15 +24,15 @@ const UserGuideModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: () => v
     useEscClose(isOpen, onClose);
     if (!isOpen) return null;
     const steps = [
-        { title: "1. 数据接入", icon: <Layers className="w-5 h-5 text-blue-500" />, content: "点击右上角的 '导入数据源'。支持业绩报告、库存报告、退货及评论报告。" },
+        { title: "1. 数据接入", icon: <Layers className="w-5 h-5 text-blue-500" />, content: "点击右上角的数据源按钮。支持业绩报告、库存报告、退货及评论报告。" },
         { title: "2. 全局筛选", icon: <Filter className="w-5 h-5 text-indigo-500" />, content: "侧边栏筛选器采用 Excel 逻辑：默认全选（包含未分类数据）。取消勾选特定项可排除数据。" },
         { title: "3. 核心看板", icon: <CalendarRange className="w-5 h-5 text-purple-500" />, content: "P&L、流量、库存三大核心报表。自动计算同环比。" },
         { title: "4. 深度透视", icon: <Search className="w-5 h-5 text-green-500" />, content: "点击表格标题的 '详细数据' 按钮，进入多维透视与 AI 诊断模式。" },
-        { title: "5. AI 顾问", icon: <BookOpen className="w-5 h-5 text-yellow-500" />, content: "利用右下角 AI 助手进行自由问答与数据挖掘。" }
+        { title: "5. AI 顾问", icon: <BookOpen className="w-5 h-5 text-yellow-500" />, content: "点击顶部星形按钮，向 AI 顾问提问。" }
     ];
     return (
         <div role="dialog" aria-modal="true" aria-label="筛选帮助" tabIndex={-1} className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in zoom-in duration-200" onClick={onClose}>
-            <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="bg-white w-full max-h-[90dvh] overflow-y-auto max-w-2xl rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
                 <div className="bg-slate-900 px-6 py-5 flex items-center justify-between text-white">
                     <h2 className="text-xl font-bold tracking-wide">平台使用指南</h2>
                     <button onClick={onClose}><X className="w-5 h-5" /></button>
@@ -59,6 +58,8 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
 }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
+    const [shown,setShown]=useState(60);
+    const selectedSet=useMemo(()=>new Set(selected),[selected]);
     const containerRef = useRef<HTMLDivElement>(null);
 
     // Filter displayed options based on search
@@ -70,8 +71,8 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
     // Check if an option is effectively selected
     // Note: If selected is ['__NONE__'], then nothing is selected.
     const isSelected = (opt: string) => {
-        if (selected.includes('__NONE__')) return false;
-        return selected.length === 0 || selected.includes(opt);
+        if (selectedSet.has('__NONE__')) return false;
+        return selected.length === 0 || selectedSet.has(opt);
     };
 
     const handleSelectAllVisible = () => {
@@ -101,18 +102,12 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
     else if (!isAllSelected) label = `${title} (${selected.length})`;
     
     return (
-        <div className="mb-2 relative" ref={containerRef}>
+        <div className="tl-dimension" ref={containerRef}>
             <button 
-                onClick={() => setIsOpen(!isOpen)}
-                className={`w-full flex items-center justify-between rounded-2xl border px-3.5 py-3 text-xs font-medium transition-all duration-200
-                    ${isOpen
-                        ? 'border-sky-400/70 bg-slate-800 text-white shadow-[0_12px_30px_-18px_rgba(56,189,248,0.7)]'
-                        : 'border-slate-700/80 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800'}
-                    ${!isAllSelected && !isNoneSelected ? 'border-sky-500/40 bg-sky-500/10 text-sky-100' : ''}
-                `}
+                onClick={()=>setIsOpen(!isOpen)} aria-expanded={isOpen} data-active={!isAllSelected}
             >
-                <div className="flex items-center gap-2.5 overflow-hidden">
-                    <div className={`flex h-7 w-7 items-center justify-center rounded-xl border ${!isAllSelected && !isNoneSelected ? 'border-sky-400/30 bg-sky-500/15 text-sky-200' : 'border-slate-700 bg-slate-900/60 text-slate-400'}`}>
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="tl-filter-icon">
                         {icon}
                     </div>
                     <span className="truncate text-left">{label}</span>
@@ -121,15 +116,15 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
             </button>
 
             {isOpen && (
-                <div className="absolute z-50 mt-2 w-full overflow-hidden rounded-2xl border border-slate-600/80 bg-slate-800 shadow-2xl shadow-slate-950/40 flex flex-col backdrop-blur-xl">
-                    <div className="border-b border-slate-700/80 bg-slate-800/95 p-2.5 sticky top-0">
+                <div className="tl-options">
+                    <div className="p-2">
                         <div className="relative mb-2">
                             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                             <input 
                                 type="text"
                                 placeholder="搜索..."
                                 value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
+                                onChange={(e) => {setShown(60);setSearchTerm(e.target.value)}}
                                 className="w-full rounded-xl border border-slate-600 bg-slate-900 py-2 pl-8 pr-2.5 text-xs text-white outline-none transition-colors focus:border-sky-400"
                                 autoFocus
                             />
@@ -151,15 +146,16 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
                         </div>
                     </div>
 
-                    <div className="max-h-60 overflow-y-auto custom-scroll p-1.5">
+                    <div key={searchTerm} className="max-h-60 overflow-y-auto custom-scroll p-1.5"
+                        onScroll={e=>{const el=e.currentTarget;if(shown<displayedOptions.length && el.scrollHeight-el.scrollTop-el.clientHeight<50)setShown(shown+60)}}>
                         {displayedOptions.length > 0 ? (
-                            displayedOptions.map(opt => {
+                            displayedOptions.slice(0,shown).map(opt => {
                                 const checked = isSelected(opt);
                                 return (
                                     <div 
                                         key={opt} 
                                         onClick={() => onToggle(opt, options)}
-                                        className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs cursor-pointer text-slate-200 transition-colors hover:bg-slate-700/80"
+                                        className="tl-option" role="checkbox" aria-checked={checked} tabIndex={0} onKeyDown={e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();onToggle(opt,options)}}}
                                     >
                                         <div className={`w-3.5 h-3.5 rounded border flex-shrink-0 flex items-center justify-center transition-colors
                                             ${checked ? 'bg-sky-500 border-sky-400' : 'border-slate-500 bg-slate-900'}
@@ -182,7 +178,7 @@ const EnhancedDropdown = ({ title, icon, options, selected, onToggle, onBulkSet 
     );
 };
 
-export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [], targetData = [], filters, setFilters, warnings = [], periodMode = 'month', onRangeChange, onLoadSnapshot }: SidebarProps) => {
+export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [], targetData = [], filters, setFilters, warnings = [], periodMode = 'month', onClearFocus, onLoadSnapshot }: SidebarProps) => {
     const isWeeklyMode = periodMode === 'week';
     const isDailyMode = periodMode === 'day';
     
@@ -213,6 +209,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
 
     const handleLoadSnapshot = (snap: FilterSnapshot) => {
         if (onLoadSnapshot) {
+            onClearFocus();
             onLoadSnapshot(snap);
         }
     };
@@ -238,15 +235,27 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
     const snapshotMode = (snap: FilterSnapshot): PeriodMode => snap.periodMode || (snap.isWeeklyMode ? 'week' : 'month');
 
     // --- Option Collection Logic ---
+    const scope=useMemo(()=>{
+        const from=filters.startDate?.slice(0,7),to=filters.endDate?.slice(0,7);
+        return {
+            performance:data.filter(row=>(!filters.startDate||row.date>=filters.startDate)&&(!filters.endDate||row.date<=filters.endDate)),
+            targets:targetData.filter(row=>(!from||row.month>=from)&&(!to||row.month<=to)),
+        };
+    },[data,targetData,filters.startDate,filters.endDate]);
+
     const availableOptions = useMemo(() => {
+        const active=new Map<string,Set<string>>();
+        for(const [k,values] of Object.entries(filters))if(Array.isArray(values)&&values.length)active.set(k,new Set(values));
+        const collator=new Intl.Collator('zh-CN');
+        const multi=new Set(['managers','shops','brands']);
         const passesFilters = (row: any, targetFilterKey: keyof FilterState) => {
              const check = (key: keyof FilterState, val: string) => {
                  if (key === targetFilterKey) return true; 
                  // Handle __NONE__ case in options collection too? 
                  // If a filter is set to __NONE__, nothing matches, so exclude rows.
-                 if (filters[key].includes('__NONE__')) return false;
-                 if (filters[key].length === 0) return true; 
-                 return filters[key].includes(val);
+                 const selected=active.get(key);
+                 if (!selected) return true;
+                 return selected.has(val) || (multi.has(key) && !!val && val.split(/[,，/]/).some(v=>selected.has(v.trim())));
              };
              
              if (!check('countries', row.country)) return false;
@@ -278,7 +287,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             const processValue = (val: any) => {
                 if (val === undefined || val === null) return;
                 const strVal = String(val);
-                const parts = strVal.split(/[,，/]/);
+                const parts = multi.has(targetFilterKey)?strVal.split(/[,，/]/):[strVal];
                 parts.forEach(p => {
                     const clean = p.trim();
                     if (!clean) return; 
@@ -290,9 +299,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             };
 
             // 1. Performance Data
-            data.forEach(row => {
-                if (filters.startDate && row.date < filters.startDate) return;
-                if (filters.endDate && row.date > filters.endDate) return;
+            scope.performance.forEach(row => {
                 if (!passesFilters(row, targetFilterKey)) return;
                 processValue(row[dataField]);
             });
@@ -306,13 +313,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             }
 
             // 3. Target Data
-            targetData.forEach(row => {
-                if (filters.startDate) {
-                    const rowMonth = row.month; 
-                    const filterStartMonth = filters.startDate.substring(0, 7);
-                    const filterEndMonth = filters.endDate.substring(0, 7);
-                    if (rowMonth < filterStartMonth || rowMonth > filterEndMonth) return;
-                }
+            scope.targets.forEach(row => {
                 if (!passesFilters(row, targetFilterKey)) return;
                 processValue(row[targetField]);
             });
@@ -332,7 +333,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
                 if (isUnknownA && !isUnknownB) return 1; // Unknown to bottom
                 if (!isUnknownA && isUnknownB) return -1;
 
-                return a.localeCompare(b, 'zh-CN');
+                return collator.compare(a,b);
             });
 
             return sorted;
@@ -348,7 +349,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             childAsins: collectOptions('childAsins', 'child_asin', 'asin', 'child_asin'), 
             productNames: collectOptions('productNames', 'product_name', 'product_name', 'product_name'),
         };
-    }, [data, inventoryData, targetData, filters, isWeeklyMode]);
+    }, [scope, inventoryData, filters, isWeeklyMode]);
 
     // --- Toggle Logic with Excel Behavior ---
     type FilterArrayKey = 'countries' | 'brands' | 'managers' | 'shops' | 'subCategories' | 'parentAsins' | 'childAsins' | 'productNames';
@@ -365,7 +366,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             // 2. Handle All State (Empty List)
             if (currentList.length === 0) {
                 // If currently "All", switch to "All EXCEPT this one"
-                return { ...prev, [key]: allOptions.filter(o => o !== value) };
+                return { ...prev, [key]: allOptions.length===1 ? ['__NONE__'] : allOptions.filter(o => o !== value) };
             }
 
             // 3. Standard Toggle
@@ -397,6 +398,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
     };
 
     const clearAllFilters = () => {
+        onClearFocus();
         setFilters(prev => ({
             ...prev,
             countries: [], brands: [], managers: [], shops: [],
@@ -461,37 +463,24 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
                              filters.productNames.length > 0;
 
     return (
-        // 设计决定：侧栏固定为深色「导航轨」，两种主题下都保持深色，
-        // 让可切换的主区始终有稳定的对比基准；正文文字不低于 slate-300，对比度达标。
-        <div className="w-72 bg-[linear-gradient(180deg,#020617_0%,#0f172a_18%,#111827_100%)] text-slate-200 h-screen overflow-visible flex-shrink-0 sticky top-0 border-r border-slate-800/80 flex flex-col z-20 shadow-[16px_0_50px_-28px_rgba(15,23,42,0.85)]">
-            <UserGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
-            
-            <div className="border-b border-slate-800/80 px-5 pb-4 pt-5">
-                <div className="mb-3 flex items-start justify-between gap-3">
-                    <div>
-                        <div className="flex items-center gap-2 text-sky-300 font-bold text-lg font-mono tracking-tight">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-400/10 text-sky-200">
-                                <Filter className="w-4 h-4" />
-                            </div>
-                            <span>{isDailyMode ? '日度分析' : isWeeklyMode ? '周度分析' : '业绩报告'}</span>
-                        </div>
-                    </div>
-                    <button onClick={() => setIsGuideOpen(true)} className="rounded-xl border border-slate-700 bg-slate-800/70 p-2 text-slate-400 transition-colors hover:text-white hover:border-slate-500">
-                        <BookOpen className="w-4 h-4" />
-                    </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                    {hasActiveFilters && (
-                        <button onClick={clearAllFilters} className="text-xs text-slate-400 hover:text-rose-300 flex items-center gap-1 transition-colors">
-                            <XCircle className="w-3.5 h-3.5" />重置筛选
-                        </button>
-                    )}
-                </div>
+        <div className="tl-filters">
+            <UserGuideModal isOpen={isGuideOpen} onClose={()=>setIsGuideOpen(false)}/>
+            <div className="tl-filters-head">
+                <span><SlidersHorizontal size={14}/>全局筛选</span>
+                {hasActiveFilters&&<button onClick={clearAllFilters}>重置</button>}
             </div>
-
-            <div className="flex-1 overflow-y-auto custom-scroll px-5 pb-5 pt-4">
-                <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">筛选快照</div>
+            <div className="tl-filter-scroll">
+                <div className="space-y-1">
+                    <EnhancedDropdown title="国家" icon={<Globe className="w-3 h-3"/>} options={availableOptions.countries} selected={filters.countries} onToggle={(v, all) => toggleFilter('countries', v, all)} onBulkSet={(vs) => setBulkFilter('countries', vs)} />
+                    <EnhancedDropdown title="品牌" icon={<Tag className="w-3 h-3"/>} options={availableOptions.brands} selected={filters.brands} onToggle={(v, all) => toggleFilter('brands', v, all)} onBulkSet={(vs) => setBulkFilter('brands', vs)} />
+                    <EnhancedDropdown title="负责人" icon={<User className="w-3 h-3"/>} options={availableOptions.managers} selected={filters.managers} onToggle={(v, all) => toggleFilter('managers', v, all)} onBulkSet={(vs) => setBulkFilter('managers', vs)} />
+                    <EnhancedDropdown title="店铺" icon={<Store className="w-3 h-3"/>} options={availableOptions.shops} selected={filters.shops} onToggle={(v, all) => toggleFilter('shops', v, all)} onBulkSet={(vs) => setBulkFilter('shops', vs)} />
+                    <EnhancedDropdown title="二级分类" icon={<Layers className="w-3 h-3"/>} options={availableOptions.subCategories} selected={filters.subCategories} onToggle={(v, all) => toggleFilter('subCategories', v, all)} onBulkSet={(vs) => setBulkFilter('subCategories', vs)} />
+                    <EnhancedDropdown title="父ASIN" icon={<Box className="w-3 h-3"/>} options={availableOptions.parentAsins} selected={filters.parentAsins} onToggle={(v, all) => toggleFilter('parentAsins', v, all)} onBulkSet={(vs) => setBulkFilter('parentAsins', vs)} />
+                    <EnhancedDropdown title="子ASIN" icon={<Hash className="w-3 h-3"/>} options={availableOptions.childAsins} selected={filters.childAsins} onToggle={(v, all) => toggleFilter('childAsins', v, all)} onBulkSet={(vs) => setBulkFilter('childAsins', vs)} />
+                    <EnhancedDropdown title="品名" icon={<ShoppingBag className="w-3 h-3"/>} options={availableOptions.productNames} selected={filters.productNames} onToggle={(v, all) => toggleFilter('productNames', v, all)} onBulkSet={(vs) => setBulkFilter('productNames', vs)} />
+                </div>
+                <div className="tl-bookmarks">
                 <div className="mb-4 space-y-1.5">
                     {/* 已保存的快照列表 */}
                     {snapshots.length > 0 && (
@@ -591,38 +580,11 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
                     )}
                 </div>
 
-                <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">筛选维度</div>
-                <div className="space-y-1">
-                    <EnhancedDropdown title="国家" icon={<Globe className="w-3 h-3"/>} options={availableOptions.countries} selected={filters.countries} onToggle={(v, all) => toggleFilter('countries', v, all)} onBulkSet={(vs) => setBulkFilter('countries', vs)} />
-                    <EnhancedDropdown title="品牌" icon={<Tag className="w-3 h-3"/>} options={availableOptions.brands} selected={filters.brands} onToggle={(v, all) => toggleFilter('brands', v, all)} onBulkSet={(vs) => setBulkFilter('brands', vs)} />
-                    <EnhancedDropdown title="负责人" icon={<User className="w-3 h-3"/>} options={availableOptions.managers} selected={filters.managers} onToggle={(v, all) => toggleFilter('managers', v, all)} onBulkSet={(vs) => setBulkFilter('managers', vs)} />
-                    <EnhancedDropdown title="店铺" icon={<Store className="w-3 h-3"/>} options={availableOptions.shops} selected={filters.shops} onToggle={(v, all) => toggleFilter('shops', v, all)} onBulkSet={(vs) => setBulkFilter('shops', vs)} />
-                    <EnhancedDropdown title="二级分类" icon={<Layers className="w-3 h-3"/>} options={availableOptions.subCategories} selected={filters.subCategories} onToggle={(v, all) => toggleFilter('subCategories', v, all)} onBulkSet={(vs) => setBulkFilter('subCategories', vs)} />
-                    <EnhancedDropdown title="父ASIN" icon={<Box className="w-3 h-3"/>} options={availableOptions.parentAsins} selected={filters.parentAsins} onToggle={(v, all) => toggleFilter('parentAsins', v, all)} onBulkSet={(vs) => setBulkFilter('parentAsins', vs)} />
-                    <EnhancedDropdown title="子ASIN" icon={<Hash className="w-3 h-3"/>} options={availableOptions.childAsins} selected={filters.childAsins} onToggle={(v, all) => toggleFilter('childAsins', v, all)} onBulkSet={(vs) => setBulkFilter('childAsins', vs)} />
-                    <EnhancedDropdown title="品名" icon={<ShoppingBag className="w-3 h-3"/>} options={availableOptions.productNames} selected={filters.productNames} onToggle={(v, all) => toggleFilter('productNames', v, all)} onBulkSet={(vs) => setBulkFilter('productNames', vs)} />
                 </div>
             </div>
-
-            <div className="mt-auto border-t border-slate-800/80 bg-slate-950/45 px-5 py-4 backdrop-blur-sm">
-                <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">
-                    <CalendarRange className="w-3.5 h-3.5" />
-                    分析周期
-                </div>
-                <DateRangePicker
-                    startDate={filters.startDate}
-                    endDate={filters.endDate}
-                    periodMode={periodMode}
-                    onChange={onRangeChange}
-                />
-                {warnings.length > 0 && (
-                    <div className="mt-3 rounded-2xl border border-amber-500/20 bg-amber-500/8 p-3 text-[10px]">
-                        <div className="flex items-center gap-1 text-amber-300 mb-1 font-bold"><AlertCircle className="w-3 h-3" /><span>异常提醒</span></div>
-                        <div className="text-amber-100/80 leading-tight pl-1">{warnings[0]} {warnings.length > 1 && `(+${warnings.length - 1})`}</div>
-                    </div>
-                )}
-            </div>
-            <div className="border-t border-slate-800/80 bg-slate-950/50 py-2 text-center font-mono text-[10px] tracking-[0.25em] text-slate-600">v1.3.18 - Ray</div>
+            {warnings.length>0&&<details className="tl-warnings"><summary><AlertCircle size={14}/> 数据提醒 · {warnings.length}</summary>
+                {warnings.map(w=><p key={w}>{w}</p>)}</details>}
+            <button onClick={()=>setIsGuideOpen(true)} className="tl-guide"><BookOpen size={16}/>使用指南</button>
         </div>
     );
 };

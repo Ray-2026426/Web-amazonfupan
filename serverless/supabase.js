@@ -21,7 +21,7 @@ export const dataColumns = (granularity) => {
     : granularity === 'week'
       ? ['period', 'week_start']
       : ['date'];
-  return [...keyCols, ...DIMENSION_COLUMNS, ...numberFields].join(',');
+  return [...keyCols, ...DIMENSION_COLUMNS, ...numberFields, 'market_metrics'].join(',');
 };
 
 /** 并发取的页数窗口：Supabase 单页上限 1000 行，窗口越大首屏越快、但别把连接打满 */
@@ -104,9 +104,14 @@ export async function fetchTable(table, params, maxRows = 60000, options = {}) {
     const query = new URLSearchParams(params);
     query.set('limit', String(limit));
     query.set('offset', String(offset));
-    const response = await fetch(`${base}/rest/v1/${table}?${query}`, {
-      headers: { ...headers, ...extraHeaders },
-    });
+    const request = () => fetch(`${base}/rest/v1/${table}?${query}`, { headers: { ...headers, ...extraHeaders } });
+    let response = await request();
+    // Staged deployment: older tables do not have the optional traffic metadata yet.
+    const select = query.get('select');
+    if (response.status === 400 && select?.endsWith(',market_metrics')) {
+      query.set('select', select.slice(0, -',market_metrics'.length));
+      response = await request();
+    }
     if (!response.ok) throw new Error(`Supabase ${table}: HTTP ${response.status}`);
     const page = await response.json();
     if (!Array.isArray(page)) throw new Error(`Supabase ${table}: invalid response`);
@@ -187,8 +192,14 @@ export function asDataRow(row, granularity) {
     : granularity === 'week'
       ? row.week_start
       : row.date;
-  const data = { ...row, id: `${row.sid}|${row.asin}|${date}`, date, child_asin: row.asin };
+  const data = { ...row, granularity, id: `${row.sid}|${row.asin}|${date}`, date, child_asin: row.asin };
   for (const key of numberFields) data[key] = Number(row[key] ?? 0);
+  const metrics = row.market_metrics || {};
+  for (const key of ['ads_missing','stock_missing','sessions_status','page_views','bsr_rank','bsr_category','sub_rank','sub_rank_category','rank_date','sub_rank_date']) {
+    if (metrics[key] != null) data[key] = metrics[key];
+  }
+  delete data.market_metrics;
+  if (!data.sessions_status && row.sessions == null) data.sessions_status = 'missing';
   return data;
 }
 
@@ -262,20 +273,6 @@ export async function rowsForRange(from, to) {
     );
     segments.push(...weekRows.map((row) => asDataRow(row, 'week')));
   }
-  if (segments.length === 0 && Date.now() - Date.parse(`${to}T00:00:00Z`) > 35 * 86400000) {
-    // 超过 35 天的历史月份（含未过完月份的去年同期，如 2025-11-01 ~ 2025-11-18）在 fact_daily 已清理后回退读月汇总表
-    const lowMonth = from.slice(0, 7);
-    const highMonth = to.slice(0, 7);
-    const monthRows = await fetchTable(
-      'v_fact_month',
-      [
-        ['select', dataColumns('month')], ['period', `gte.${lowMonth}`], ['period', `lte.${highMonth}`], ['currency', `eq.${currency}`],
-        ['order', 'period.asc,sid.asc,asin.asc'],
-      ],
-      60000,
-      { rejectIfOverflow: true }
-    );
-    segments.push(...monthRows.map((row) => asDataRow(row, 'month')));
-  }
+  // 部分月份缺日时不能用整月代替，否则会引入区间外的销量和流量。
   return segments;
 }

@@ -158,6 +158,15 @@ test('毛利修正：勾选后只把 FBA 国际运费的绝对值加回毛利', 
   assert.equal(rows[0].gross_profit, 100);
 });
 
+test('跨日评论和库存按店铺站点各取最后快照，独立于行顺序',()=>{
+  const a={date:'2026-12-01',country:'美国',child_asin:'A',shop_name:'店铺',rating:4.5,review_count:100,fba_sellable_qty:10};
+  const b={...a,date:'2026-12-02',rating:4,review_count:110,fba_sellable_qty:4};
+  const t=utils.aggregateData([b,a,{...a,country:'加拿大',review_count:10}]);
+  assert.equal(t.review_count,120);
+  assert.equal(t.average_rating,485/120);
+  assert.equal(t.fba_sellable_qty,14);
+});
+
 test('目标分摊与展示都取整', () => {
   const monthly = { '2026-10': { sales_quantity: 1000, sales_amount: 1000, gross_profit: 0, ad_spend: 0 } };
   const day = utils.allocateDailyTargetsFromMonths('2026-10-05', monthly);

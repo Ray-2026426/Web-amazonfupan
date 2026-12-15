@@ -353,8 +353,9 @@ export function buildRadarReport(input: {
     findings.sort((a, b) => order[a.severity] - order[b.severity]);
 
     if (!anomalous) {
-        normalNotes.push('毛利额达成率、同比、环比均在阈值内（达成 ≥90%、同比/环比 ≥-10%）');
-        normalNotes.push('维持现状，持续日常监控；建议重点关注库存周转与广告占比两项先行指标');
+        normalNotes.push(attainment===null && yoy===null && mom===null ?
+            '缺少可比基期与序时目标，暂不判断毛利达成。' : '已有可比指标未触发毛利预警，缺失项不参与判断。');
+        normalNotes.push('商品的广告、评分、排名和库存变化可在深度诊断中查看。');
     }
 
     const verdict = anomalous
@@ -363,7 +364,7 @@ export function buildRadarReport(input: {
             yoy !== null ? `同比 ${signedPct(yoy)}` : '',
             mom !== null ? `环比 ${signedPct(mom)}` : '',
         ].filter(Boolean).join(' · ')}，已触发诊断`
-        : `毛利额 ${money(gp)}，各项在阈值内`;
+        : `毛利额 ${money(gp)}，未触发毛利对比预警`;
 
     return {
         core: { metric: 'gross_profit', value: gp, attainment, yoy, mom, anomalous, verdict },

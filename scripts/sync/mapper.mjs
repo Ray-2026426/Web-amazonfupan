@@ -149,7 +149,7 @@ const EMPTY_COST = {
 };
 
 /** 「有活动」判定：任一经纬度非 0 才保留，避免把整个 ASIN 目录（97% 是零）搬进库 */
-const ACTIVE_FIELDS = ['volume', 'amount', 'order_items', 'impressions', 'clicks', 'spend', 'sessions_total', 'ad_order_quantity'];
+const ACTIVE_FIELDS = ['volume', 'amount', 'order_items', 'impressions', 'clicks', 'spend', 'sessions_total', 'sessions', 'sessions_mobile', 'page_views_mobile', 'page_views_total', 'page_views', 'ad_order_quantity'];
 
 export function isActiveRow(row) {
     return ACTIVE_FIELDS.some((k) => num(row[k]) !== 0);
@@ -190,6 +190,16 @@ export function toDataRow({ shop, row, cost, date, fieldMap }) {
         return ABS_FIELDS.has(field) ? Math.abs(value) : value;
     };
     const asin = pickText('asin') || '-';
+    const count = (field) => {
+        const raw = pickText(field);
+        return /^#?[0-9,]+(?:\.0+)?$/.test(raw) ? num(raw.replace('#', '')) : undefined;
+    };
+    // 领星 sessions / page_views 只含浏览器。缺合计时需两个设备分量都在。
+    const devices = (browser, mobile) => [row[browser],row[mobile]].every(v =>
+        v != null && /^\d+$/.test(String(v).trim())) ? num(row[browser])+num(row[mobile]) : undefined;
+    const sessions = count('sessions') ?? (paths.sessions === DEFAULT_FIELD_PATHS.sessions ? devices('sessions','sessions_mobile') : undefined);
+    const bsr_rank = count('bsr_rank') || undefined;
+    const sub_rank = count('sub_rank') || undefined;
     const data = {
         id: `${meta.sid}|${asin}|${date}`,
         date,
@@ -210,8 +220,16 @@ export function toDataRow({ shop, row, cost, date, fieldMap }) {
         order_quantity: pickNumber('order_quantity'),
         sales_amount: pickNumber('sales_amount'),
         gross_profit: pickNumber('gross_profit'),
+        stock_missing: count('fba_sellable_qty') == null,
+        ads_missing: pickNumber('clicks')<0 || ['ad_orders','ad_sales','ad_spend','clicks','impressions'].some(k=>!pickText(k) || /^[-—]+$/.test(pickText(k))),
         fba_sellable_qty: pickNumber('fba_sellable_qty'),
-        sessions: pickNumber('sessions'),
+        sessions: sessions ?? 0,
+        sessions_status: sessions == null ? 'missing' : !sessions && pickNumber('sales_quantity') > 0 ? 'pending' : 'reported',
+        page_views: count('page_views') ?? (paths.page_views === DEFAULT_FIELD_PATHS.page_views ? devices('page_views','page_views_mobile') : undefined),
+        bsr_rank, sub_rank,
+        bsr_category: pickText('bsr_category'),
+        sub_rank_category: pickText('sub_rank_category'),
+        rank_date: (bsr_rank || sub_rank) ? row.rdate || date : undefined,
 
         first_mile_cost: pickNumber('first_mile_cost'),
         procurement_cost: pickNumber('procurement_cost'),
@@ -274,6 +292,7 @@ export function toCostOnlyRow({ shop, asin, cost, date, meta }) {
         gross_profit: num(c.gross_profit),
         fba_sellable_qty: 0,
         sessions: 0,
+        sessions_status: 'cost_only',
 
         first_mile_cost: abs(c.logistics_costs),
         procurement_cost: abs(c.purchase_costs),
@@ -397,7 +416,7 @@ const SUM_FIELDS = [
     'first_mile_cost', 'procurement_cost', 'storage_fee', 'fba_fee', 'refund_cost', 'platform_commission',
     'ad_spend', 'ad_sales', 'ad_orders', 'sp_spend', 'sp_sales', 'sd_spend', 'sd_sales',
     'sb_spend', 'sb_sales', 'sbv_spend', 'sbv_sales', 'impressions', 'clicks',
-    'natural_orders', 'natural_clicks', 'review_count',
+    'natural_orders', 'natural_clicks',
 ];
 
 const DIM_FIELDS = ['country', 'shop_name', 'brand', 'manager', 'sub_category', 'parent_asin', 'child_asin', 'product_name'];
@@ -413,7 +432,7 @@ export function aggregateRows(rows, granularity) {
 
     for (const r of rows) {
         const period = periodOf(r);
-        const key = [period, ...DIM_FIELDS.map((f) => r[f] ?? '')].join('|');
+        const key = [period, r.sid, ...DIM_FIELDS.map((f) => r[f] ?? '')].join('|');
         let acc = buckets.get(key);
         if (!acc) {
             acc = { id: key, period, date: period };
@@ -425,18 +444,36 @@ export function aggregateRows(rows, granularity) {
             // 库存/评分是「快照值」，聚合时取最后一天
             acc.fba_sellable_qty = 0;
             acc.rating = 0;
+            acc.review_count = 0;
             acc._lastDate = '';
             buckets.set(key, acc);
         }
         for (const f of SUM_FIELDS) acc[f] += num(r[f]);
-        if (r.date >= acc._lastDate) {
+        if (r.sessions_status === 'missing' || r.sessions_status === 'pending') acc.sessions_status = 'pending';
+        else if (!acc.sessions_status || acc.sessions_status === 'cost_only') acc.sessions_status = r.sessions_status;
+        if (r.page_views == null && r.sessions_status !== 'cost_only') acc._missingViews = true;
+        if (r.page_views != null) acc.page_views = (acc.page_views ?? 0) + r.page_views;
+        if (r.bsr_rank && (!acc.rank_date || (r.rank_date || r.date) >= acc.rank_date)) {
+            acc.rank_date = r.rank_date || r.date;
+            acc.bsr_rank = r.bsr_rank;
+            acc.bsr_category = r.bsr_category;
+        }
+        if (r.sub_rank && (!acc.sub_rank_date || (r.sub_rank_date || r.rank_date || r.date) >= acc.sub_rank_date)) {
+            acc.sub_rank_date = r.sub_rank_date || r.rank_date || r.date;
+            acc.sub_rank = r.sub_rank;
+            acc.sub_rank_category = r.sub_rank_category;
+        }
+        if (r.ads_missing) acc.ads_missing = true;
+        if (r.sessions_status !== 'cost_only' && r.date >= acc._lastDate) {
+            acc.stock_missing = r.stock_missing;
+            acc.review_count = num(r.review_count);
             acc._lastDate = r.date;
             acc.fba_sellable_qty = num(r.fba_sellable_qty);
             acc.rating = num(r.rating);
         }
     }
 
-    const out = [...buckets.values()].map(({ _lastDate, ...rest }) => rest);
+    const out = [...buckets.values()].map(({ _lastDate, _missingViews, ...rest }) => _missingViews ? {...rest, page_views: undefined} : rest);
     return { rows: out, periodOf };
 }
 

@@ -104,13 +104,14 @@ export const AnomalyCardBoard: React.FC<{
     const visible = board.cards.filter(card => polarity === 'all' || card.polarity === polarity);
     const shown = showAll ? visible : visible.slice(0, 12);
 
+    if(!lastRows.length && !yearRows.length)return null;
     return (
         <section id="anomaly-cards" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
             <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                    <h3 className="text-base font-bold text-slate-900">异常卡片</h3>
+                    <h3 className="text-base font-bold text-slate-900">毛利变化归因</h3>
                     <p className="mt-1 text-[11px] text-slate-500">
-                        和{board.compareLabel || '对比期'}比，毛利变化够大才上墙。点卡片会按这个维度聚焦，顶部面包屑可以退出。
+                        {board.compareLabel || '对比期未就绪'} · 仅比较完整周期，点击卡片聚焦对应范围。
                     </p>
                 </div>
                 <div className="flex flex-wrap gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200">

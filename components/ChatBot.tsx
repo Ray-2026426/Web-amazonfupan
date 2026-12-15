@@ -360,20 +360,13 @@ export const ChatBot: React.FC<ChatBotProps> = ({ data, inventory, refunds, filt
 
     return (
         <>
-            {/* FAB Button */}
-            <button
-                type="button" aria-label={isOpen ? '关闭 AI 顾问' : '打开 AI 顾问'}
-                onClick={() => setIsOpen(!isOpen)}
-                className={`fixed bottom-6 right-6 p-4 rounded-full shadow-xl transition-all duration-300 z-50 flex items-center justify-center
-                    ${isOpen ? 'bg-slate-700 rotate-90' : 'bg-blue-600 hover:bg-blue-700 rotate-0'}
-                `}
-            >
-                {isOpen ? <X className="w-6 h-6 text-white" /> : <Sparkles className="w-6 h-6 text-white" />}
+            <button type="button" className="tl-icon tl-ai" title="AI 顾问" aria-expanded={isOpen}
+                aria-label={isOpen?'关闭 AI 顾问':'打开 AI 顾问'} onClick={()=>setIsOpen(!isOpen)}>
+                {isOpen?<X size={18}/>:<Sparkles size={17}/>}
             </button>
-
             {/* Chat Window */}
             {isOpen && (
-                <div className="fixed bottom-24 right-6 w-96 h-[600px] max-h-[80vh] bg-white rounded-xl shadow-2xl border border-gray-200 z-50 flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 fade-in duration-300">
+                <div className="tl-chat fixed right-4 top-20 w-96 h-[600px] max-h-[80vh] bg-white rounded-xl shadow-2xl border border-gray-200 z-50 flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 fade-in duration-300">
                     {/* Settings Modal */}
                     <PromptSettingsModal 
                         isOpen={isSettingsOpen}

@@ -68,6 +68,9 @@ export const COLUMN_DISPLAY_NAMES: Record<string, string> = {
     'gross_profit': '毛利润',
     'fba_sellable_qty': 'FBA可售库存',
     'sessions': '流量(Sessions)',
+    'order_quantity': '订单量', 'page_views': '浏览量',
+    'bsr_rank': '大类排名', 'sub_rank': '小类排名',
+    'bsr_category': '大类', 'sub_rank_category': '小类', 'rank_date': '排名日期',
     'ad_spend': '广告总花费',
     'sp_spend': 'SP广告费',
     'sd_spend': 'SD广告费',
@@ -110,7 +113,14 @@ export const PERFORMANCE_ALIASES: Record<keyof DataRow | string, string[]> = {
     'refund_cost': ['退款金额', '退款费', 'refund', 'refund total'],                 
     'gross_profit': ['订单毛利润', '毛利润', '毛利', 'profit', 'gross profit', 'order gross profit'],
     'fba_sellable_qty': ['fba-可售', 'fba可售', '可售', 'inventory', 'sellable'], 
-    'sessions': ['sessions-tot', 'sessions', '流量', '访客数'], 
+    'sessions': ['sessions-total', 'sessions-tot', 'sessions', '流量', '访客数', '流量(Sessions)', '会话总数'],
+    'order_quantity': ['订单量', '订单数', 'order_quantity', 'order_items'],
+    'page_views': ['浏览量', 'page_views_total', 'page_views', 'PV'],
+    'bsr_rank': ['大类排名', '大类BSR排名', 'bsr_rank'],
+    'sub_rank': ['小类排名', '小类BSR排名', 'sub_rank'],
+    'bsr_category': ['大类名称', '大类', 'bsr_category'],
+    'sub_rank_category': ['小类名称', '小类', 'sub_rank_category'],
+    'rank_date': ['排名日期', 'rank_date'],
     'ad_spend': ['广告花费', 'spend', 'ad_spend', 'ad spend'],   
     'sp_spend': ['sp广告费', 'sp花费'],              
     'sd_spend': ['sd广告费', 'sd花费'],              
@@ -593,7 +603,7 @@ const annotateSheetSelection = (
     }
 };
 
-const mapHeaderToKey = (header: string, aliasMap: Record<string, string[]>): string | null => {
+export const mapHeaderToKey = (header: string, aliasMap: Record<string, string[]>): string | null => {
     const normHeader = normalize(header);
     for (const [key, aliases] of Object.entries(aliasMap)) {
         for (const alias of aliases) {
@@ -686,6 +696,27 @@ const formatExcelMonth = (val: any): string => {
 };
 
 // ... (Existing parsers: parseMonthlyPerformance, parseWeeklyPerformance, parseInventoryData, parseTargetData, parseRefundData, parseReviewData remain unchanged) ...
+function readTraffic(row: Record<string, unknown>, headers: Record<string, string>, data: DataRow) {
+    // 只使用合计列，空白与实际的 0 分开保留。
+    const get = (key: string) => row[headers[key]];
+    const count = (key: string) => {
+        const s = String(get(key) ?? '').replace(/[,，]/g, '').trim().replace(/^#/, '');
+        return /^\d+(?:\.0+)?$/.test(s) ? Number(s) : undefined;
+    };
+    const sessions = count('sessions');
+    data.sessions = sessions ?? 0;
+    data.sessions_status = sessions == null ? 'missing' : sessions === 0 && data.sales_quantity > 0 ? 'pending' : 'reported';
+    data.stock_missing = count('fba_sellable_qty') == null;
+    data.ads_missing = ['ad_orders','ad_sales','ad_spend','impressions','clicks'].some(k=>!String(get(k)??'').trim() || /^[-—]+$/.test(String(get(k)).trim()));
+    data.order_quantity = count('order_quantity');
+    data.page_views = count('page_views');
+    data.bsr_rank = count('bsr_rank') || undefined;
+    data.sub_rank = count('sub_rank') || undefined;
+    data.bsr_category = String(get('bsr_category') ?? '').trim();
+    data.sub_rank_category = String(get('sub_rank_category') ?? '').trim();
+    data.rank_date = formatExcelDate(get('rank_date')) || undefined;
+}
+
 export const parseMonthlyPerformance = async (file: File): Promise<ParsedDataResult<DataRow>> => {
     // ... existing implementation
     const sheetRes = await readExcel(file, PERFORMANCE_ALIASES);
@@ -694,7 +725,8 @@ export const parseMonthlyPerformance = async (file: File): Promise<ParsedDataRes
     annotateSheetSelection(debug, sheetRes);
     if (rawData.length === 0) { debug.errors.push("表格内容为空"); return { data: [], debug }; }
     const sampleRow = rawData[0]; const rawHeaders = Object.keys(sampleRow); const headerMap: Record<string, string> = {};
-    rawHeaders.forEach(header => { const matchedKey = mapHeaderToKey(header, PERFORMANCE_ALIASES); if (matchedKey) { headerMap[header] = matchedKey; debug.mappedColumns[matchedKey] = header; } else { debug.unmappedHeaders.push(header); } });
+    rawHeaders.forEach(header => { const matchedKey = mapHeaderToKey(header, PERFORMANCE_ALIASES); if (matchedKey) { headerMap[header] = matchedKey;
+        if (matchedKey !== 'sessions' || normalize(debug.mappedColumns.sessions || '') !== 'sessionstotal') debug.mappedColumns[matchedKey] = header; } else { debug.unmappedHeaders.push(header); } });
     const parsedRows = rawData.map((row: any, idx) => {
         const newRow: any = { id: `row-${idx}`, date: '', country: 'Unknown', brand: 'Unknown', shop_name: 'Unknown', manager: 'Unknown', sub_category: '', parent_asin: '', child_asin: '', product_name: '' };
         Object.keys(PERFORMANCE_ALIASES).forEach(key => { if (!['date','year_col','month_col','week_col','country','brand','manager','sub_category','parent_asin','child_asin','shop_name','product_name'].includes(key)) { newRow[key] = 0; } });
@@ -705,6 +737,7 @@ export const parseMonthlyPerformance = async (file: File): Promise<ParsedDataRes
                 if (['country','brand','manager','sub_category','parent_asin','child_asin','shop_name','product_name'].includes(key)) { const s = String(val).trim(); if (s && s.toLowerCase() !== 'undefined' && s !== '') { newRow[key] = s; if (key === 'country') newRow[key] = normalizeCountry(s); } } else { newRow[key] = parseNumber(val); }
             }
         });
+        readTraffic(row, debug.mappedColumns, newRow);
         if (!newRow.date && rowYear && rowMonth) { newRow.date = synthesizeDate(rowYear, rowMonth); }
         return newRow as DataRow;
     });
@@ -724,7 +757,8 @@ export const parseWeeklyPerformance = async (file: File): Promise<ParsedDataResu
     annotateSheetSelection(debug, sheetRes);
     if (rawData.length === 0) { debug.errors.push("表格内容为空"); return { data: [], debug }; }
     const sampleRow = rawData[0]; const rawHeaders = Object.keys(sampleRow); const headerMap: Record<string, string> = {};
-    rawHeaders.forEach(header => { const matchedKey = mapHeaderToKey(header, PERFORMANCE_ALIASES); if (matchedKey) { headerMap[header] = matchedKey; debug.mappedColumns[matchedKey] = header; } else { debug.unmappedHeaders.push(header); } });
+    rawHeaders.forEach(header => { const matchedKey = mapHeaderToKey(header, PERFORMANCE_ALIASES); if (matchedKey) { headerMap[header] = matchedKey;
+        if (matchedKey !== 'sessions' || normalize(debug.mappedColumns.sessions || '') !== 'sessionstotal') debug.mappedColumns[matchedKey] = header; } else { debug.unmappedHeaders.push(header); } });
     const parsedRows = rawData.map((row: any, idx) => {
         const newRow: any = { id: `row-${idx}`, date: '', country: 'Unknown', brand: 'Unknown', shop_name: 'Unknown', manager: 'Unknown', sub_category: '', parent_asin: '', child_asin: '', product_name: '' };
         Object.keys(PERFORMANCE_ALIASES).forEach(key => { if (!['date','year_col','month_col','week_col','country','brand','manager','sub_category','parent_asin','child_asin','shop_name','product_name'].includes(key)) { newRow[key] = 0; } });
@@ -735,6 +769,7 @@ export const parseWeeklyPerformance = async (file: File): Promise<ParsedDataResu
                 if (['country','brand','manager','sub_category','parent_asin','child_asin','shop_name','product_name'].includes(key)) { const s = String(val).trim(); if (s && s.toLowerCase() !== 'undefined' && s !== '') { newRow[key] = s; if (key === 'country') newRow[key] = normalizeCountry(s); } } else { newRow[key] = parseNumber(val); }
             }
         });
+        readTraffic(row, debug.mappedColumns, newRow);
         if (!newRow.date && rowYear && rowWeek) { newRow.date = synthesizeWeekDate(rowYear, rowWeek); (newRow as any).week_str = `${rowYear}-W${String(rowWeek).padStart(2,'0')}`; }
         return newRow as DataRow;
     });
