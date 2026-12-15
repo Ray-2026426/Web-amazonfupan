@@ -30,6 +30,8 @@ export interface DataRow {
   processDays?: ProcessDay[];
   ads_missing?: boolean;
   stock_missing?: boolean;
+  stockFromInventory?:boolean;
+  stockPools?:{key:string;qty:number}[];
   traffic_conflict?: boolean;
   traffic_source?: 'lingxing-mcp';
   rank_change?: number;
@@ -256,6 +258,7 @@ export interface DataCoverage {
 
 /** IndexedDB meta 存储结构（兼容旧版直接存 FilterState） */
 export interface AppMeta {
+  inventoryDate?: string;
   filters: FilterState;
   dataStartDate?: string;
   dataEndDate?: string;

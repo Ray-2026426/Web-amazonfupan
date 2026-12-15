@@ -1,5 +1,5 @@
 import type { DataRow, TargetRow } from './types';
-import { calculatePeriodDates, formatDate } from './utils';
+import { alignedRange, calculatePeriodDates, formatDate, getPeriodProgress } from './utils';
 
 export const CLOUD_API_URL = (import.meta.env.VITE_CLOUD_API_URL || '').replace(/\/$/, '');
 export const CLOUD_ENABLED = import.meta.env.VITE_CLOUD_SYNC_ENABLED === 'true' || Boolean(CLOUD_API_URL);
@@ -24,6 +24,7 @@ async function request<T>(path: string, token: string, signal?: AbortSignal): Pr
 
 export interface CloudFreshness {
   first_date: string | null;
+  daily_first?: string | null;
   latest_date: string | null;
   days: number;
   latestRun: { status: string; business_date: string; finished_at: string | null; error_message: string | null } | null;
@@ -108,6 +109,7 @@ export async function fetchCloudRows(
   token: string,
   signal?: AbortSignal,
   onPartial?: (rows: DataRow[]) => void,
+  freshness?: Promise<CloudFreshness>,
 ): Promise<DataRow[]> {
   const periods = calculatePeriodDates(startDate, endDate);
   const load = ({ start, end }: { start: Date; end: Date }) =>
@@ -124,7 +126,26 @@ export async function fetchCloudRows(
   if (onPartial && !signal?.aborted) onPartial([...seen.values()]);
 
   // 对比区间并行补上
-  const comparisons = await Promise.allSettled([load(periods.last), load(periods.year)]);
+  const dates=await freshness;
+  const through=getPeriodProgress(periods.current.start,periods.current.end,dates?.latest_date).through;
+  const comparison=async (base:typeof periods.last)=>{
+    const aligned=alignedRange(periods.current,base,through);
+    if(aligned && aligned.end<base.end && dates?.daily_first && formatDate(aligned.start)>=dates.daily_first){
+      // Short requests keep large day-level responses below the serverless response limit.
+      const details:DataRow[]=[];
+      for(let day=new Date(aligned.start);day<=aligned.end;day.setDate(day.getDate()+1)){
+        const batch=await load({start:day,end:day}).catch(error=>{
+          if(signal?.aborted)throw error;
+          return {rows:[]};
+        });
+        if(!batch.rows.length)return load(base);
+        details.push(...batch.rows);
+      }
+      return {rows:details};
+    }
+    return load(base);
+  };
+  const comparisons = await Promise.allSettled([comparison(periods.last), comparison(periods.year)]);
   for (const result of comparisons) {
     if (result.status === "fulfilled") push(result.value.rows);
   }
@@ -146,4 +167,26 @@ export async function fetchCloudTargets(startDate: string, endDate: string, toke
     offset = result.nextOffset;
   }
   throw new Error('目标表数据量超出单次读取上限，请缩短日期范围');
+}
+
+/** Pin every page to the first snapshot. Never publish a partial list as the full inventory. */
+export async function fetchCloudInventory(token:string, signal?:AbortSignal) {
+  type Page = {date:string|null; total?:number|null; nextOffset?:number|null; rows:Record<string,unknown>[]};
+  const load = (date:string,offset:number) => request<Page>('/api/inventory?offset='+offset+(date?'&date='+date:''),token,signal);
+  const first = await load('',0);
+  if (!first.date || !first.rows.length) throw Error('尚无库存快照');
+  if (first.nextOffset === undefined) throw Error('库存接口版本过旧，无法核实完整性');
+  const rows = [...first.rows];
+  const date = first.date;
+  let next = first.nextOffset;
+  while (next!=null) {
+    if (next!==rows.length || next>500000) throw Error('库存分页异常');
+    const page = await load(date,next);
+    if (page.date!==date || page.total!==first.total || !page.rows.length) throw Error('库存快照更新中，请稍后刷新');
+    rows.push(...page.rows);
+    next = page.nextOffset;
+  }
+  if ((first.total!=null && rows.length!==first.total) ||
+      new Set(rows.map(row=>JSON.stringify([row.sid,row.msku,row.item_key]))).size!==rows.length) throw Error('库存分页有重复或缺失');
+  return {rows,date};
 }

@@ -56,7 +56,7 @@ export function diagnose(p:Product,dayCount:number,end:string){
     const cpc=ads?ratio(n.spend,n.clicks):null;
     const adCvr=ads?ratio(n.adOrders,n.clicks):null;
     const refund=ratio(n.refunds,n.revenue);
-    const cover=dayCount>0 && n.samples && !r.stock_missing && r.fba_sellable_qty>=0 && n.units>0
+    const cover=dayCount>0 && n.samples && !r.stockPools?.length && !r.stock_missing && r.fba_sellable_qty>=0 && n.units>0
         ? r.fba_sellable_qty*dayCount/n.units : null;
     const stars=r.rating>0 && r.rating<=5?r.rating:null;
     const ratingStart=trend?.series[0];

@@ -47,7 +47,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, dayCount, throug
         const windowDays = dayCount;
         const map = new Map<string, { asin: string; name: string; shop: string; qty: number; stock: number; stockDate: string }>();
         for (const row of rows) {
-            if(row.sessions_status==='cost_only' || row.stock_missing || row.fba_sellable_qty==null) continue;
+            if(row.sessions_status==='cost_only' || row.stockPools?.length || row.stock_missing || row.fba_sellable_qty==null) continue;
             const key = `${row.country}|${row.shop_name}|${row.child_asin}`;
             const existing = map.get(key) || { asin: row.child_asin, name: row.product_name || row.child_asin, shop: row.shop_name || '', qty: 0, stock: 0, stockDate: '' };
             existing.qty += Number(row.sales_quantity) || 0;
@@ -99,7 +99,7 @@ export const StockHealth: React.FC<StockHealthProps> = ({ rows, dayCount, throug
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h2 className="flex items-center gap-2 text-base font-bold text-slate-800"><Boxes className="h-4 w-4 text-sky-500" />库存健康</h2>
-                    <p className="mt-1 text-xs text-slate-500">可售天数 = 可售库存 ÷ 区间日均销量（截至 {maxDate}）。红色表示按当前速度不足 7 天就会卖完。</p>
+                    <p className="mt-1 text-xs text-slate-500">可售天数 = 可售库存 ÷ 区间日均销量（截至 {maxDate}）。共享仓不按单店推算断货日期。</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {(['risk', 'warn', 'ok', 'over'] as Bucket[]).map(bucket => (

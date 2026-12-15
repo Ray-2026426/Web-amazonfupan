@@ -193,7 +193,7 @@ function fixtureShops() {
     const file = path.join(ROOT, '.lingxing-probe', 'shops.json');
     if (!fs.existsSync(file)) throw new Error('缺少 .lingxing-probe/shops.json，无法离线运行');
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return (j.list || j || []).filter((s) => !s.is_concept);
+    return (j.list || j || []).filter((s) => !Number(s.is_concept));
 }
 
 /* --------------------------- 上传：Supabase --------------------------- */
@@ -286,9 +286,11 @@ async function uploadToSupabase({ dailyRows, currency, startedAt, range, dates, 
         log(`  ${date} 已原子替换 ${dayRows.length} 行`);
     }
 
-    // 刷新涉事月/周汇总表（含未过完的当月/本周），并滚动清理 35 天前的日明细
+    // 刷新涉事月/周汇总表（含未过完的当月/本周），由数据库的保留策略清理旧日明细
     try {
-        const rollup = await postgrest('rpc/refresh_fact_rollups', { p_dates: dates, p_currency: currency, p_keep_days: 35 });
+        const rollup = await postgrest('rpc/refresh_fact_rollups', { p_dates: dates, p_currency: currency });
+        if (rollup?.skipped_months || rollup?.skipped_weeks)
+            log('归档缺日，保留旧汇总：月 '+rollup.skipped_months+'，周 '+rollup.skipped_weeks);
         log(`  月/周汇总已刷新：月 ${rollup?.month_rows ?? '?'} 行、周 ${rollup?.week_rows ?? '?'} 行、清理旧日明细 ${rollup?.pruned_daily ?? 0} 行`);
     } catch (error) {
         log(`⚠ 刷新月/周汇总失败（不影响日明细已入库；请确认已在 Supabase 执行最新 db/schema.sql）：${String(error.message || error).slice(0, 160)}`);
@@ -441,7 +443,7 @@ async function runPatch({ dates, usedShops, startedAt, range }) {
 
     if (patchedDays > 0) {
         try {
-            const rollup = await postgrest('rpc/refresh_fact_rollups', { p_dates: dates, p_currency: CURRENCY, p_keep_days: 35 });
+            const rollup = await postgrest('rpc/refresh_fact_rollups', { p_dates: dates, p_currency: CURRENCY });
             log(`月/周汇总已刷新：月 ${rollup?.month_rows ?? '?'} 行、周 ${rollup?.week_rows ?? '?'} 行`);
         } catch (error) {
             log(`⚠ 刷新月/周汇总失败：${String(error.message || error).slice(0, 160)}`);
@@ -486,7 +488,7 @@ async function main() {
     log(`范围 ${range.from} ~ ${range.to}（${dates.length} 天${CLI_DATES.length ? '，按指定日期列表' : ''}），币种 ${CURRENCY}${FIXTURES ? '，离线模式' : ''}${PATCH ? '，补丁模式（只回填运费与成本行）' : ''}`);
 
     const shops = FIXTURES ? fixtureShops() : (await getClient().call('get_my_sids', null)).list || [];
-    const activeShops = shops.filter((s) => !s.is_concept);
+    const activeShops = shops.filter((s) => !Number(s.is_concept));
     const usedShops = SHOP_LIMIT > 0 ? activeShops.slice(0, SHOP_LIMIT) : activeShops;
     log(`店铺 ${usedShops.length} 个（总计 ${shops.length}，概念店铺已排除 ${shops.length - activeShops.length}）`);
 

@@ -26,7 +26,10 @@ export default function handler(req, res) {
       // 日粒度：直接读 daily_series（数据库按天聚合），最多 180 天
       const requestedDays = Number(url.searchParams.get('periods') || url.searchParams.get('days')) || 90;
       const days = Math.max(1, Math.min(requestedDays, 180));
-      const to = url.searchParams.get('to') || new Date().toISOString().slice(0, 10);
+      const to = url.searchParams.get('to') || (await fetchTable('fact_daily', {
+        select:'date',order:'date.desc',currency:'eq.'+(process.env.LINGXING_CURRENCY||'USD')
+      },1))[0]?.date;
+      if(!to)return res.status(200).json({mode,periods:0,rows:[]});
       const from = url.searchParams.get('from')
         || new Date(Date.parse(`${to}T00:00:00Z`) - (days - 1) * 86400000).toISOString().slice(0, 10);
       const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
@@ -73,7 +76,7 @@ export default function handler(req, res) {
     const queryParams = [
       ['select', selectCols],
       ['currency', `eq.${currency}`],
-      ['order', `${keyColumn}.asc`],
+      ['order', `${keyColumn}.asc,sid.asc,asin.asc`],
     ];
 
     // 按所需期数限制时间起点，防止全表扫描超时

@@ -94,7 +94,7 @@ export async function fetchTable(table, params, maxRows = 60000, options = {}) {
   const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!base || !key) throw new Error('Supabase server credentials are missing');
 
-  const { rejectIfOverflow = false } = options;
+  const { rejectIfOverflow = false, offset: baseOffset = 0, onTotal } = options;
   // 需要判超限时多取 1 行，用来区分「刚好 maxRows 行」和「超过 maxRows 行」
   const target = rejectIfOverflow ? maxRows + 1 : maxRows;
   const pageSize = Math.max(1, Math.min(1000, target));
@@ -103,7 +103,7 @@ export async function fetchTable(table, params, maxRows = 60000, options = {}) {
   const loadPage = async (offset, limit, extraHeaders) => {
     const query = new URLSearchParams(params);
     query.set('limit', String(limit));
-    query.set('offset', String(offset));
+    query.set('offset', String(baseOffset + offset));
     const request = () => fetch(`${base}/rest/v1/${table}?${query}`, { headers: { ...headers, ...extraHeaders } });
     let response = await request();
     // Staged deployment: older tables do not have the optional traffic metadata yet.
@@ -124,7 +124,8 @@ export async function fetchTable(table, params, maxRows = 60000, options = {}) {
   // 这样后面只需并发取真正存在的页，也能在超限时立刻 413、不必把几万行拉完再报错。
   const first = await loadPage(0, pageSize, { Prefer: 'count=exact' });
   const rows = first.page.slice();
-  const total = first.total;
+  onTotal?.(first.total);
+  const total = first.total == null ? null : Math.max(0,first.total - baseOffset);
 
   if (rejectIfOverflow && total !== null && total > maxRows) throw overflowError();
   if (rows.length < pageSize) {
@@ -235,12 +236,20 @@ export function splitRange(from, to) {
 export async function rowsForRange(from, to) {
   const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
   const isWholeSingleMonth = from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthEnd(to);
+  const currency = process.env.LINGXING_CURRENCY || 'USD';
+  // A full Sun–Sat period must not become a partial daily total at the retention boundary.
+  if(days===7 && new Date(from+'T00:00:00Z').getUTCDay()===0){
+    const weekly=await fetchTable('v_fact_week',[
+      ['select',dataColumns('week')],['week_start','eq.'+from],['currency','eq.'+currency],
+      ['order','week_start.asc,sid.asc,asin.asc'],
+    ],60000,{rejectIfOverflow:true});
+    if(weekly.length)return weekly.map(row=>asDataRow(row,'week'));
+  }
   const parts = isWholeSingleMonth
     ? [{ granularity: 'month', from, to }]
     : days <= 45
       ? [{ granularity: 'day', from, to }]
       : splitRange(from, to);
-  const currency = process.env.LINGXING_CURRENCY || 'USD';
   const segments = [];
   for (const part of parts) {
     const monthly = part.granularity === 'month';
@@ -259,19 +268,6 @@ export async function rowsForRange(from, to) {
       { rejectIfOverflow: true }
     );
     segments.push(...rows.map((row) => asDataRow(row, part.granularity)));
-  }
-  if (segments.length === 0 && days === 7 && new Date(`${from}T00:00:00Z`).getUTCDay() === 0) {
-    // 若查询的是已归档的历史自然周（周日~周六），fact_daily 已清理则回退读周汇总表
-    const weekRows = await fetchTable(
-      'v_fact_week',
-      [
-        ['select', dataColumns('week')], ['week_start', `eq.${from}`], ['currency', `eq.${currency}`],
-        ['order', 'week_start.asc,sid.asc,asin.asc'],
-      ],
-      60000,
-      { rejectIfOverflow: true }
-    );
-    segments.push(...weekRows.map((row) => asDataRow(row, 'week')));
   }
   // 部分月份缺日时不能用整月代替，否则会引入区间外的销量和流量。
   return segments;

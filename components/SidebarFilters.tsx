@@ -247,7 +247,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
         const active=new Map<string,Set<string>>();
         for(const [k,values] of Object.entries(filters))if(Array.isArray(values)&&values.length)active.set(k,new Set(values));
         const collator=new Intl.Collator('zh-CN');
-        const multi=new Set(['managers','shops','brands']);
+        const multi=new Set(['managers','shops','brands','countries']);
         const passesFilters = (row: any, targetFilterKey: keyof FilterState) => {
              const check = (key: keyof FilterState, val: string) => {
                  if (key === targetFilterKey) return true; 
@@ -293,7 +293,6 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
                     if (!clean) return; 
                     const lower = clean.toLowerCase();
                     if (lower === 'all') return;
-                    if (lower === 'kidpolis') return; 
                     uniqueValues.add(clean);
                 });
             };
@@ -305,12 +304,10 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
             });
 
             // 2. Inventory Data
-            if (!isWeeklyMode) {
-                inventoryData.forEach(row => {
-                    if (!passesFilters(row, targetFilterKey)) return;
-                    processValue(row[invField]);
-                });
-            }
+            inventoryData.forEach(row => {
+                if (!passesFilters(row, targetFilterKey)) return;
+                processValue(row[invField]);
+            });
 
             // 3. Target Data
             scope.targets.forEach(row => {

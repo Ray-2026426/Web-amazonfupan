@@ -397,3 +397,61 @@ test('product image lookup validates and deduplicates ASINs before querying Supa
     names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
   }
 });
+
+test('库存快照按 MSKU、ASIN 和 FNSKU 区分，属性冲突不得取最大一行',async()=>{
+ const {inventoryIdentity,distinctInventory}=await import('./stock-identity.mjs');
+ const item={sku:'LOCAL',seller_sku:'SELLER',asin:'A',fnsku:'1',product_brand_text:'Brand'};
+ const row={sid:'1',...inventoryIdentity(item,{country:'美国'}),fulfillable:3};
+ assert.equal(row.msku,'SELLER');
+ const other={...row,...inventoryIdentity({...item,fnsku:'2'},{country:'美国'})};
+ const result=distinctInventory([row,row,other],true);
+ assert.equal(result.length,2);assert.equal(result[0].expected_rows,2);
+ assert.throws(()=>distinctInventory([row,other],false));
+ assert.throws(()=>distinctInventory([row,{...row,fulfillable:5}],true));
+});
+test('库存接口固定日期，跨过旧的 20000 行上限并拒绝未写完的快照',async()=>{
+ const handler=(await import('../../api/inventory.js')).default;
+ const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_SECRET_KEY:'only-test',DASHBOARD_READ_TOKEN:'inventory-test-password-12345'};
+ const before={...process.env},original=globalThis.fetch;
+ Object.assign(process.env,env);
+ let expected=40568;
+ globalThis.fetch=async value=>{
+    const query=new URL(value).searchParams;
+    assert.equal(query.get('date'),'eq.2026-12-13');
+    assert.equal(query.get('order'),'sid.asc,msku.asc,asin.asc,fnsku.asc');
+    const from=Number(query.get('offset'));
+    const n=Math.min(40568-from,Number(query.get('limit')));
+    return {ok:true,headers:{get:()=>from+'-'+(from+n-1)+'/40568'},json:async()=>Array.from({length:n},(_,i)=>({msku:from+i,expected_rows:expected}))};
+ };
+ const get=async offset=>{
+    const response={setHeader(){},status(code){this.code=code;return this},json(body){this.body=body;return this}};
+    await handler({method:'GET',url:'/api/inventory?date=2026-12-13&offset='+offset,headers:{authorization:'Bearer '+env.DASHBOARD_READ_TOKEN}},response);
+    return response;
+ };
+ try{
+    let offset=0,total=0;
+    do{ const page=await get(offset);assert.equal(page.code,200);assert.equal(page.body.rows[0].msku,offset);
+      total+=page.body.rows.length;offset=page.body.nextOffset;
+    }while(offset!=null);
+    assert.equal(total,40568);
+    expected=50000;assert.equal((await get(0)).code,503);
+ }finally{globalThis.fetch=original;for(const k in env)if(before[k]===undefined)delete process.env[k];else process.env[k]=before[k]}
+});
+
+test('跨越日明细清理边界的自然周优先读取周归档，不与残留日明细重复',async()=>{
+ const original=globalThis.fetch;
+ const before={...process.env};
+ const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_SECRET_KEY:'only-test'};
+ Object.assign(process.env,env);
+ try{
+    globalThis.fetch=async url=>{
+      const u=new URL(url);
+      assert.equal(u.pathname,'/rest/v1/v_fact_week');
+      assert.equal(u.searchParams.get('week_start'),'eq.2026-11-08');
+      return {ok:true,json:async()=>[{week_start:'2026-11-08',sid:'1',asin:'TEST',sales_quantity:17}]};
+    };
+    const [week]=await rowsForRange('2026-11-08','2026-11-14');
+    assert.equal(week.granularity,'week');
+    assert.equal(week.sales_quantity,17);
+ }finally{globalThis.fetch=original;for(const k in env)if(before[k]===undefined)delete process.env[k];else process.env[k]=before[k]}
+});

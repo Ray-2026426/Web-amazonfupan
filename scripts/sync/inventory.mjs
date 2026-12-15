@@ -2,9 +2,10 @@
 /**
  * 每日库存快照（领星 get_fba_stock_list → Supabase fact_inventory）。
  *
- * 每天跑一次，按「日期 + 店铺 + MSKU」存一行，字段直接对齐领星库存报表：
+ * 每天跑一次，按「日期 + 店铺 + MSKU + ASIN + FNSKU」存一行，字段直接对齐领星库存报表：
  *   可售 / 预留 / 在途(已发/收货中/处理中) / 不可售 / 在库合计 / 可售天数 / 售罄率 / 总成本 / 图片
  */
+import {inventoryIdentity,distinctInventory} from './stock-identity.mjs';
 import { createClient } from '../lingxing-client.mjs';
 
 const BASE = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
@@ -28,9 +29,16 @@ function headers() {
 }
 
 let ageColumnReady = true;
+let extended = false;
+async function checkInventorySchema(){
+    const r=await fetch(BASE+'/rest/v1/fact_inventory?select=item_key,expected_rows,brand,country&limit=0',{headers:headers()});
+    if(r.ok)return true;
+    if(r.status===400 && /42703|PGRST204/.test(await r.text()))return false;
+    throw Error('库存表校验失败 HTTP '+r.status);
+}
 
 const withoutAge = (list) => list.map(({ age_raw: _ignored, ...rest }) => rest);
-const postRows = (list) => fetch(`${BASE}/rest/v1/fact_inventory?on_conflict=date,sid,msku`, {
+const postRows = (list) => fetch(`${BASE}/rest/v1/fact_inventory?on_conflict=date,sid,msku${extended?',item_key':''}`, {
     method: 'POST',
     headers: { ...headers(), Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify(list),
@@ -97,7 +105,9 @@ async function fetchStockPage(params, attempt = 1) {
 }
 
 const shops = (await client.call('get_my_sids', null)).list || [];
-const active = shops.filter((shop) => !shop.is_concept);
+const active = shops.filter((shop) => !Number(shop.is_concept));
+if(!active.length || new Set(active.map(s=>String(s.id))).size!==active.length)throw Error('店铺范围无效，保留原库存');
+extended=await checkInventorySchema();
 console.log(`日期 ${DATE}，店铺 ${active.length} 个`);
 
 const rows = [];
@@ -116,15 +126,15 @@ for (const shop of active) {
         });
         calls += 1;
         const list = data?.list || [];
-        if (total === null) total = Number(data?.total || 0);
+        if (total === null) total = Number(data?.total);
+        if (!Array.isArray(data?.list) || !Number.isSafeInteger(total) || total<0 || Number(data.total)!==total ||
+            (!list.length && offset<total) || offset+list.length>total) throw Error('店铺 '+sid+' 库存分页不完整，保留原快照');
         for (const item of list) {
-            const msku = text(item.sku || item.seller_sku || item.msku);
-            if (!msku) continue;
             rows.push({
                 date: DATE,
                 sid,
                 asin: text(item.asin),
-                msku,
+                ...inventoryIdentity(item,shop),
                 fnsku: text(item.fnsku),
                 product_name: text(item.product_name || item.name),
                 shop_name: text(item.seller_name || shop.name),
@@ -146,47 +156,16 @@ for (const shop of active) {
                 age_raw: ageRaw(item),
             });
         }
-        if (!globalThis.__loggedRow && list[0]) {
-            globalThis.__loggedRow = true;
-            const sample = {};
-            for (const key of ['afn_fulfillable_quantity','afn_reserved_quantity','afn_inbound_shipped_quantity','afn_inbound_receiving_quantity','afn_inbound_working_quantity','afn_unsellable_quantity','total_onhand_quantity','total_fulfillable_quantity','available_total','quantity','sku','asin','fnsku','pic_url','cg_price','total_amount','inv_age_0_to_30_days','inv_age_365_plus_days']) {
-                sample[key] = list[0][key];
-            }
-            console.log('原始行样例：' + JSON.stringify(sample));
-        }
-        if (!globalThis.__loggedKeys && list[0]) {
-            globalThis.__loggedKeys = true;
-            console.log('  原始字段样例：' + Object.keys(list[0]).join(','));
-        }
-        offset += PAGE;
-        if (list.length === 0) break;
-        if (offset > 20000) break;
+        offset += list.length;
     }
     console.log(`  店铺 ${sid}（${shop.name || ''}）：${total ?? '?'} 行`);
 }
 
-/**
- * 同一店铺里同一个 MSKU 可能因为多 FNSKU / 多 ASIN 出现多行，
- * 直接 upsert 会报 "ON CONFLICT DO UPDATE command cannot affect row a second time"。
- * 这里按主键 (date, sid, msku) 先去重：保留在库数量最大的那一行（更接近真实库存）。
- */
-const deduped = new Map();
-for (const row of rows) {
-    const key = `${row.date}|${row.sid}|${row.msku}`;
-    const existing = deduped.get(key);
-    if (!existing || Number(row.total_onhand || 0) > Number(existing.total_onhand || 0)) {
-        deduped.set(key, row);
-    }
-}
-const uniqueRows = [...deduped.values()];
-if (uniqueRows.length !== rows.length) {
-    console.log(`同一 MSKU 多行：${rows.length} → 去重后 ${uniqueRows.length} 行`);
-}
-
+const uniqueRows=distinctInventory(rows,extended);
+console.log('库存原始行 '+rows.length+'，完全重复 '+(rows.length-uniqueRows.length)+'，扩展字段 '+extended);
 console.log(`共 ${uniqueRows.length} 行，调用 ${calls} 次`);
 if (!uniqueRows.length) {
-    console.log('没有库存数据，跳过写入');
-    process.exit(0);
+    throw Error('没有库存数据，保留原快照');
 }
 
 await clearDate();

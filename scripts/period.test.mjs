@@ -242,3 +242,35 @@ test('a parent with no uploaded photos can look up its child ASIN', () => {
   ]);
   assert.equal(imageLookup.parentChild.get('b000000001'), 'B000000003');
 });
+
+test('未结月等天对比、短月与日均基期独立处理，不用整月冒充同期',()=>{
+  const p=utils.calculatePeriodDates('2026-12-01','2026-12-31');
+  const through=new Date(2026,11,12);
+  assert.equal(utils.formatDate(utils.alignedRange(p.current,p.last,through).end),'2026-11-12');
+  assert.equal(utils.formatDate(utils.alignedRange(p.current,p.year,through).end),'2025-12-12');
+  assert.equal(utils.alignedRange(p.current,p.last,p.current.end),p.last);
+  const q=utils.calculatePeriodDates('2026-03-01','2026-03-31');
+  assert.equal(utils.alignedRange(q.current,q.last,new Date(2026,2,30)),null);
+  assert.equal(utils.compareAmount(120,300,12,30),0);
+  assert.equal(utils.compareAmount(-40,-80),0.5);
+  assert.equal(utils.compareAmount(10,0),null);
+  assert.equal(utils.compareAmount(10,null),null);
+});
+test('不同店铺同一子 ASIN 保留各自品牌、站点，不能覆盖原库存归属',()=>{
+  const sales=['A','B'].map((s,i)=>({child_asin:'CHILD',parent_asin:'P',date:'2026-12-01',brand:s,manager:'M'+s,shop_name:s,country:i?'德国':'美国',sub_category:'家居'}));
+  const rows=utils.assignInventory(['A','B','C','B'].map((shop_name,i)=>({shop_name,asin:'CHILD',brand:i===3?'原表':'Unknown'})),sales);
+  assert.deepEqual(rows.map(r=>r.brand),['A','B','未归属','原表']);
+  assert.equal(rows[1].country,'德国');
+  assert.equal(rows[0].category_2,'家居');
+  assert.equal(utils.filterInventoryData(rows,{...emptyFilters,brands:['B']}).length,1);
+});
+
+test('欧洲共享仓不漏站点，跨站合计不重复，多 MSKU 加总，缺快照保留原值',()=>{
+ const rows=['DE','FR','US'].map(shop_name=>({shop_name,country:shop_name,child_asin:'X',date:'2026-12-01',fba_sellable_qty:7,brand:'brand'}));
+ const stock=utils.assignInventory([{shop_name:'FR,DE',asin:'X',fba_sellable_qty:50},{shop_name:'FR',asin:'X',fba_sellable_qty:5}],rows);
+ const sales=utils.applyStockSnapshot(rows,stock);
+ assert.deepEqual(sales.map(r=>r.fba_sellable_qty),[50,55,7]);
+ assert.equal(utils.aggregateData(sales).fba_sellable_qty,62);
+ assert.equal(utils.filterInventoryData(stock,{...emptyFilters,countries:['DE']}).length,1);
+ assert.equal(stock[0].brand,'brand');
+});

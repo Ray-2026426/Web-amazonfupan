@@ -28,7 +28,8 @@ const CardFace: React.FC<{
 }> = ({ card, imageLookup, onOpen }) => {
     const bad = card.polarity === 'bad';
     const image = resolveProductImage(imageLookup, { asin: card.imageAsin, productName: card.productName });
-    const [broken, setBroken] = useState(false);
+    const [failedUrl,setFailedUrl]=useState<string|null>(null);
+    const broken=failedUrl===image;
     return (
         <button
             type="button"
@@ -40,7 +41,7 @@ const CardFace: React.FC<{
             <div className="flex items-start gap-3 px-3 pb-2 pt-3">
                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200">
                     {image && !broken ? (
-                        <img src={image} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+                        <img src={image} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" onError={() => setFailedUrl(image)} />
                     ) : (
                         <div className={`flex h-full w-full items-center justify-center text-lg font-bold ${bad ? 'text-rose-400' : 'text-emerald-500'}`}>
                             {card.title.slice(0, 1)}

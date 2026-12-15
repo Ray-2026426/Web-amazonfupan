@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Telos" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="13" fill="#6755c7"/>
+  <path fill="#fff" transform="translate(13.1 9.7) scale(.26)" d="M4 7H142L144 49Q144 55 139 50L113 21Q109 17 102 17H93V137Q93 143 98 146L116 159Q120 163 114 163H32Q26 163 31 159L48 146Q54 142 54 137V17H41Q35 17 31 21L6 50Q1 55 1 49Z"/>
+</svg>

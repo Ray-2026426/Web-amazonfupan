@@ -2,7 +2,7 @@
 --
 -- 设计原则：
 --   · 事实表只存数字和必要维度，嵌套数组（品类/品牌/价格列表）在入库前拍平成文本
---   · 一张日明细事实表长期保存数据；月/周汇总由视图按需计算
+--   · 日明细保留 31 天，月、周归档分别保留 24 个月和 12 周
 --   · 同一天重跑时在事务内整体替换，避免重复累加或留下半份数据
 --   · RLS：业务数据不允许匿名读取；仅服务端 secret key 对应的 service_role 访问
 
@@ -431,6 +431,12 @@ create table if not exists fact_inventory (
 );
 -- 库龄原始字段（领星库存明细里带 age 的字段原样存下来，前端按区间分桶）
 alter table fact_inventory add column if not exists age_raw jsonb;
+alter table fact_inventory add column if not exists brand text;
+alter table fact_inventory add column if not exists country text;
+alter table fact_inventory add column if not exists item_key text not null default '';
+alter table fact_inventory add column if not exists expected_rows integer;
+alter table fact_inventory drop constraint if exists fact_inventory_pkey;
+alter table fact_inventory add primary key (date,sid,msku,item_key);
 create index if not exists idx_fact_inventory_date on fact_inventory (date);
 alter table fact_inventory enable row level security;
 revoke all on table fact_inventory from anon, authenticated;
@@ -534,11 +540,11 @@ grant execute on function public.replace_fact_daily(date, text, jsonb) to servic
 -- 每次日明细同步后调用：
 --   1. 重新汇总本次涉及到的月份（含未过完的当月）写入 fact_month
 --   2. 重新汇总本次涉及到的自然周（周日~周六，含未过完的本周）写入 fact_week
---   3. 清理 fact_daily 里超过 p_keep_days（默认 35 天）的旧日明细，控制容量
+--   3. 清理 fact_daily 里超过 p_keep_days（默认 31 天）的旧日明细，控制容量
 create or replace function public.refresh_fact_rollups(
     p_dates date[],
     p_currency text default 'USD',
-    p_keep_days integer default 35
+    p_keep_days integer default 31
 )
 returns jsonb
 language plpgsql
@@ -552,13 +558,40 @@ declare
     v_week_rows integer := 0;
     v_pruned_rows integer := 0;
     v_max_date date;
+    v_skipped_months integer;
+    v_skipped_weeks integer;
+    v_pruned_months integer := 0;
+    v_pruned_weeks integer := 0;
 begin
     if p_dates is null or array_length(p_dates, 1) is null then
         return jsonb_build_object('months', 0, 'weeks', 0, 'pruned_daily', 0);
     end if;
 
-    select array_agg(distinct to_char(d, 'YYYY-MM')) into v_months from unnest(p_dates) d;
-    select array_agg(distinct (d - extract(dow from d)::int)) into v_week_starts from unnest(p_dates) d;
+    perform pg_advisory_xact_lock(hashtext('telos_rollup_' || p_currency));
+    select max(date) into v_max_date from fact_daily where currency=p_currency;
+    if v_max_date is null then raise exception 'No daily rows for %', p_currency; end if;
+
+    -- 重跑单日时，如果旧日明细已被清理，禁止以残月或残周覆盖已有归档。
+    with requested as (
+      select distinct date_trunc('month',d)::date as first_day from unnest(p_dates) d
+    ), checks as (
+      select first_day, least((first_day + interval '1 month')::date-1,v_max_date) as last_day from requested
+    ), periods as (
+      select *, last_day>=first_day and (select count(distinct f.date) from fact_daily f
+        where f.currency=p_currency and f.date between first_day and last_day)=last_day-first_day+1 as ok
+      from checks
+    ) select array_agg(to_char(first_day,'YYYY-MM')) filter(where ok),count(*) filter(where not ok)
+      into v_months,v_skipped_months from periods;
+    with requested as (
+      select distinct d-extract(dow from d)::int as first_day from unnest(p_dates) d
+    ), checks as (
+      select first_day,least(first_day+6,v_max_date) as last_day from requested
+    ), periods as (
+      select *, last_day>=first_day and (select count(distinct f.date) from fact_daily f
+        where f.currency=p_currency and f.date between first_day and last_day)=last_day-first_day+1 as ok
+      from checks
+    ) select array_agg(first_day) filter(where ok),count(*) filter(where not ok)
+      into v_week_starts,v_skipped_weeks from periods;
 
     -- 1. 刷新涉及的月份（整月重算）
     if v_months is not null and array_length(v_months, 1) > 0 then
@@ -677,17 +710,25 @@ begin
         get diagnostics v_week_rows = row_count;
     end if;
 
-    -- 3. 滚动清理超过 p_keep_days 的日明细（只删早于最新日期 p_keep_days 天的）
-    if p_keep_days is not null and p_keep_days > 0 then
-        select max(date) into v_max_date from fact_daily where currency = p_currency;
-        if v_max_date is not null then
-            delete from fact_daily
-            where currency = p_currency and date < (v_max_date - (p_keep_days - 1));
-            get diagnostics v_pruned_rows = row_count;
-        end if;
+    -- 以最新业务日为锚，窗口包含当月、当周及当天。保留暂停开关。
+    if p_keep_days > 0 and v_max_date <= current_date+1 then
+        delete from fact_month where currency=p_currency
+          and period<to_char(date_trunc('month',v_max_date)-interval '23 months','YYYY-MM');
+        get diagnostics v_pruned_months = row_count;
+        delete from fact_week where currency=p_currency
+          and week_start < v_max_date-extract(dow from v_max_date)::int-77;
+        get diagnostics v_pruned_weeks = row_count;
+        -- 旧月/周尚未完整归档时保留原始日明细，避免补拉分批期间被清理。
+        delete from fact_daily d where d.currency=p_currency and d.date < v_max_date-(greatest(p_keep_days,31)-1)
+          and (d.date < (date_trunc('month',v_max_date)-interval '23 months')::date
+               or exists(select 1 from fact_month m where m.currency=p_currency and m.period=to_char(d.date,'YYYY-MM')))
+          and (d.date < v_max_date-extract(dow from v_max_date)::int-77
+               or exists(select 1 from fact_week w where w.currency=p_currency and w.week_start=d.date-extract(dow from d.date)::int));
+        get diagnostics v_pruned_rows = row_count;
     end if;
-
-    return jsonb_build_object('month_rows', v_month_rows, 'week_rows', v_week_rows, 'pruned_daily', v_pruned_rows);
+    return jsonb_build_object('month_rows',v_month_rows,'week_rows',v_week_rows,'pruned_daily',v_pruned_rows,
+       'pruned_months',v_pruned_months,'pruned_weeks',v_pruned_weeks,
+       'skipped_months',v_skipped_months,'skipped_weeks',v_skipped_weeks);
 end;
 $$;
 

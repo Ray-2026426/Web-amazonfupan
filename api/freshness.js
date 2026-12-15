@@ -14,6 +14,7 @@ export default function handler(req, res) {
     const firstDate = monthFirst && (!dailyFirst || monthFirst < dailyFirst) ? monthFirst : dailyFirst;
     return res.status(200).json({
       first_date: firstDate,
+      daily_first: dailyFirst,
       latest_date: latest[0]?.date || null,
       latestRun: last ? { status: last.status === 'ok' ? 'success' : last.status, business_date: last.range_to, finished_at: last.finished_at, error_message: last.error } : null,
     });

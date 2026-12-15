@@ -787,7 +787,7 @@ export const filterData = (data: DataRow[], period: { start: Date; end: Date }, 
 export const filterInventoryData = (data: InventoryRow[], filters: FilterState): InventoryRow[] => {
     return data.filter(row => {
         if (filters.countries.includes('__NONE__')) return false;
-        if (filters.countries.length > 0 && !filters.countries.includes(row.country)) return false;
+        if (!checkMultiValueMatch(row.country, filters.countries)) return false;
         
         // Use the Case Insensitive Matcher
         if (!checkMultiValueMatch(row.brand, filters.brands)) return false;
@@ -977,6 +977,7 @@ export const aggregateData = (rows: DataRow[]): AggregatedData => {    const agg
         }
     });
     // Ratings, reviews and stock are snapshots, never daily flows.
+    const countedPools=new Set<string>();
     latest.forEach(row=>{
         if (row.rating > 0 && row.review_count > 0) {
             ratingSum += row.rating * row.review_count; 
@@ -984,6 +985,10 @@ export const aggregateData = (rows: DataRow[]): AggregatedData => {    const agg
         }
         agg.review_count += row.review_count || 0;
         agg.fba_sellable_qty += row.fba_sellable_qty || 0;
+        for(const pool of row.stockPools||[]){
+            if(countedPools.has(pool.key))agg.fba_sellable_qty-=pool.qty;
+            countedPools.add(pool.key);
+        }
     });
     
     agg.gross_margin = agg.sales_amount > 0 ? agg.gross_profit / agg.sales_amount : 0;
@@ -1066,9 +1071,9 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
             category_1: '',
             category_2: '',
             category_3: '',
-            brand: '',
-            manager: '',
-            country: '',
+            brand: text('brand'),
+            manager: text('manager'),
+            country: text('country'),
             fba_total_qty: totalOnhand,
             fba_total_cost: totalCost,
             fba_available_qty: fulfillable,
@@ -1558,3 +1563,83 @@ export const groupInventoryByDimension = (
         };
     }).sort((a, b) => b.current.fba_total_cost - a.current.fba_total_cost);
 };
+
+/** 同一 ASIN 在不同店铺可能分属不同品牌和负责人。原表字段优先，缺值才补。 */
+export function assignInventory(rows:InventoryRow[], sales:DataRow[]) {
+  const norm = (s?:string) => (s||'').trim().toUpperCase();
+  const valid = (s?:string) => s && !/^(?:UNKNOWN|未归属|未分配|-)$/i.test(s.trim()) ? s.trim() : '';
+  const key = (shop:string, asin:string) => JSON.stringify([norm(shop),norm(asin)]);
+  const exact = new Map<string,DataRow>();
+  const parents = new Map<string, DataRow|null>();
+  for (const r of sales) {
+    if (!r.shop_name || !r.child_asin || r.sessions_status==='cost_only') continue;
+    const k = key(r.shop_name,r.child_asin);
+    if ((exact.get(k)?.date||'')<=r.date) exact.set(k,r);
+  }
+  for (const r of exact.values()) {
+    if(!valid(r.parent_asin))continue;
+    const k=key(r.shop_name,r.parent_asin), p=parents.get(k);
+    if(p===undefined) parents.set(k,r);
+    else if(p && (p.brand!==r.brand || p.manager!==r.manager || p.country!==r.country || p.sub_category!==r.sub_category)) parents.set(k,null);
+  }
+  const countries=new Map<string,string>();
+  for(const r of exact.values())if(valid(r.country))countries.set(norm(r.shop_name),r.country);
+  return rows.map(item=>{
+    const shops=inventoryShops(item.shop_name);
+    const hits=shops.map(shop=>exact.get(key(shop,item.asin))||parents.get(key(shop,item.parent_asin)));
+    const values=(field:keyof DataRow)=>[...new Set(hits.map(h=>valid(h?.[field] as string)).filter(Boolean))];
+    const single=(field:keyof DataRow)=>{const v=values(field);return v.length===1?v[0]:''};
+    const sites=[...new Set(shops.map(shop=>countries.get(norm(shop))).filter(Boolean))];
+    return {...item,manager:valid(item.manager)||values('manager').join(',')||'未归属',
+      brand:valid(item.brand)||single('brand')||'未归属',
+      country:(shops.length>1?sites.join(','):'')||valid(item.country)||sites[0]||'未归属',
+      category_2:valid(item.category_2)||single('sub_category')||'',
+      parent_asin:valid(item.parent_asin)||single('parent_asin')||'',
+      product_name:valid(item.product_name)||single('product_name')||''};
+  });
+}
+
+export const inventoryShops=(value:string)=>[...new Set((value||'').split(/[,，]/).map(v=>v.trim()).filter(Boolean))];
+
+export function applyStockSnapshot(sales:DataRow[],stock:InventoryRow[]) {
+  const key=(shop:string,asin:string)=>JSON.stringify([shop.trim().toUpperCase(),asin.trim().toUpperCase()]);
+  const quantities=new Map<string,number>();
+  const pools=new Map<string,{key:string;qty:number}[]>();
+  for(const [index,r] of stock.entries()){
+    if(!r.shop_name || !r.asin || !Number.isFinite(r.fba_sellable_qty) || r.fba_sellable_qty<0)continue;
+    const shops=inventoryShops(r.shop_name);
+    for(const shop of shops){
+      const k=key(shop,r.asin);
+      if(shops.length>1){
+        const refs=pools.get(k)||[];
+        refs.push({key:String(index),qty:r.fba_sellable_qty});
+        pools.set(k,refs);
+      }else quantities.set(k,(quantities.get(k)||0)+r.fba_sellable_qty);
+    }
+  }
+  return sales.map(r=>{
+    if(!r.shop_name||!r.child_asin||r.sessions_status==='cost_only')return r;
+    const k=key(r.shop_name,r.child_asin);
+    const qty=quantities.get(k),stockPools=pools.get(k);
+    if(qty==null&&!stockPools)return r;
+    const total=(qty??0)+(stockPools||[]).reduce((sum,p)=>sum+p.qty,0);
+    return {...r,fba_sellable_qty:total,stock_missing:false,stockFromInventory:true,stockPools};
+  });
+}
+
+export type PeriodRange = {start:Date;end:Date};
+export const rangeDays = (r:PeriodRange) => 1+(Date.parse(formatDate(r.end))-Date.parse(formatDate(r.start)))/86400000;
+export function alignedRange(current:PeriodRange,base:PeriodRange,through:Date|null) {
+  if(!through || through<current.start)return null;
+  if(through>=current.end)return base;
+  const days=rangeDays({start:current.start,end:through});
+  if(days>rangeDays(base))return null;
+  const end=new Date(base.start);
+  end.setDate(end.getDate()+days-1);
+  return {start:base.start,end};
+}
+export function compareAmount(value:number,base:number|null,days=1,baseDays=1) {
+  if(!Number.isFinite(value)||base==null||!Number.isFinite(base)||!days||!baseDays||base===0)return null;
+  const prior=base/baseDays;
+  return (value/days-prior)/Math.abs(prior);
+}

@@ -3,11 +3,13 @@ import { AlertTriangle, ArrowDown, Boxes, PackageX, TrendingDown, Wallet } from 
 import type { DataRow, InventoryRow } from '../types';
 import type { ProductImageLookup } from '../utils';
 import { ProductImageThumb } from './ProductImageThumb';
-import { formatNumber, formatPercent, formatRMB, normImageKey, resolveProductImage } from '../utils';
+import { inventoryShops, formatNumber, formatPercent, formatRMB, normImageKey, resolveProductImage } from '../utils';
 
-type Status = 'stockout' | 'restock' | 'healthy' | 'overstock' | 'idle';
+type Status = 'pool' | 'unmatched' | 'stockout' | 'restock' | 'healthy' | 'overstock' | 'idle';
 
 const STATUS_META: Record<Status, { label: string; chip: string; action: string }> = {
+    pool:{label:'共享仓',chip:'bg-violet-50 text-violet-700 ring-violet-200',action:'按多站合计销量核对'},
+    unmatched: {label:'缺少业绩',chip:'bg-slate-100 text-slate-600 ring-slate-200',action:'核对店铺及商品映射'},
     stockout: { label: '断货风险', chip: 'bg-rose-50 text-rose-700 ring-rose-200', action: '立即补货 / 空运' },
     restock: { label: '需要补货', chip: 'bg-amber-50 text-amber-700 ring-amber-200', action: '按交期排单' },
     healthy: { label: '健康', chip: 'bg-emerald-50 text-emerald-700 ring-emerald-200', action: '维持' },
@@ -15,7 +17,7 @@ const STATUS_META: Record<Status, { label: string; chip: string; action: string 
     idle: { label: '无动销', chip: 'bg-slate-100 text-slate-600 ring-slate-200', action: '核对 listing / 停采' },
 };
 
-const STATUS_ORDER: Status[] = ['stockout', 'restock', 'healthy', 'overstock', 'idle'];
+const STATUS_ORDER: Status[] = ['stockout', 'restock', 'healthy', 'overstock', 'idle','unmatched','pool'];
 const AGE_BUCKETS: { key: string; label: string; min: number }[] = [
     { key: 'age_0_30_qty', label: '0-30', min: 0 },
     { key: 'age_31_60_qty', label: '31-60', min: 31 },
@@ -53,9 +55,10 @@ type DecisionRow = {
 export const InventoryDecision: React.FC<{
     rows: InventoryRow[];
     salesRows: DataRow[];
+    dayCount:number;
     imageLookup?: ProductImageLookup | null;
     onFocusParent?: (asin: string) => void;
-}> = ({ rows, salesRows, imageLookup, onFocusParent }) => {
+}> = ({ rows, salesRows, dayCount, imageLookup, onFocusParent }) => {
     const [sortKey, setSortKey] = useState<'cost' | 'days' | 'payback'>('cost');
     const [statusFilter, setStatusFilter] = useState<Status | 'all'>('all');
     const [countryFilter, setCountryFilter] = useState('all');
@@ -63,23 +66,12 @@ export const InventoryDecision: React.FC<{
     const [brandFilter, setBrandFilter] = useState('all');
 
     const { decisions, windowDays } = useMemo(() => {
-        if (!rows.length) return { decisions: [] as DecisionRow[], windowDays: 28 };
-
-        // 销量窗口：以业绩数据里的最后一天为基准，往前 28 天
-        const dates = salesRows.map(row => row.date).sort();
-        const lastDate = dates[dates.length - 1];
-        const windowDays = 28;
-        const cutoff = lastDate
-            ? new Date(Date.parse(`${lastDate}T00:00:00Z`) - (windowDays - 1) * 86400000).toISOString().slice(0, 10)
-            : '';
-
-        const distinctDays = new Set<string>();
+        if (!rows.length || !dayCount) return { decisions: [] as DecisionRow[], windowDays: 0 };
+        const byShop=(shop:string,asin:string)=>JSON.stringify([shop.trim().toUpperCase(),asin.trim().toUpperCase()]);
         const salesByParent = new Map<string, { qty: number; amount: number; profit: number }>();
         for (const row of salesRows) {
-            if (cutoff && row.date < cutoff) continue;
-            distinctDays.add(row.date);
-            const key = row.parent_asin || row.child_asin;
-            if (!key) continue;
+            if (!row.parent_asin && !row.child_asin) continue;
+            const key = byShop(row.shop_name,row.parent_asin || row.child_asin);
             const entry = salesByParent.get(key) || { qty: 0, amount: 0, profit: 0 };
             entry.qty += Number(row.sales_quantity) || 0;
             entry.amount += Number(row.sales_amount) || 0;
@@ -89,8 +81,8 @@ export const InventoryDecision: React.FC<{
 
         const byParent = new Map<string, InventoryRow[]>();
         for (const row of rows) {
-            const key = row.parent_asin || row.asin || row.msku;
-            if (!key) continue;
+            if (!row.parent_asin && !row.asin && !row.msku) continue;
+            const key = byShop(inventoryShops(row.shop_name).sort().join(','),row.parent_asin || row.asin || row.msku);
             const list = byParent.get(key) || [];
             list.push(row);
             byParent.set(key, list);
@@ -106,16 +98,17 @@ export const InventoryDecision: React.FC<{
             const totalAge = AGE_BUCKETS.reduce((sum, bucket) => sum + ageQty(bucket.key), 0);
             const oldQty = ageQty('age_181_270_qty') + ageQty('age_271_330_qty') + ageQty('age_331_365_qty') + ageQty('age_365_plus_qty');
 
-            // 关键：按「实际有数据的天数」求日均，否则只选了 1 天时会把日均压低 28 倍，
-            // 结果所有父体都显示"积压"，断货/补货永远是 0。
-            const effectiveDays = Math.max(distinctDays.size, 1);
+            const effectiveDays = dayCount;
+            const sellable = list.reduce((sum,row)=>sum+(Number(row.fba_sellable_qty)||0),0);
             const sales = salesByParent.get(key);
             const dailySales = sales ? sales.qty / effectiveDays : 0;
             const monthlyProfit = sales ? sales.profit * (30 / effectiveDays) : 0;
-            const daysOfSupply = dailySales > 0 ? qty / dailySales : null;
+            const daysOfSupply = dailySales > 0 ? sellable / dailySales : null;
 
             let status: Status;
-            if (dailySales <= 0) status = qty > 0 ? 'idle' : 'healthy';
+            if (inventoryShops(list[0].shop_name).length>1) status='pool';
+            else if (!sales) status = 'unmatched';
+            else if (dailySales <= 0) status = qty > 0 ? 'idle' : 'healthy';
             else if (daysOfSupply !== null && daysOfSupply <= 21) status = 'stockout';
             else if (daysOfSupply !== null && daysOfSupply <= 45) status = 'restock';
             else if (daysOfSupply !== null && daysOfSupply > 120) status = 'overstock';
@@ -143,19 +136,19 @@ export const InventoryDecision: React.FC<{
         }
 
         decisions.sort((a, b) => b.cost - a.cost);
-        return { decisions, windowDays: Math.max(distinctDays.size, 1) };
-    }, [rows, salesRows]);
+        return { decisions, windowDays: dayCount };
+    }, [rows, salesRows, dayCount]);
 
     const options = useMemo(() => ({
-        countries: [...new Set(decisions.map(item => item.country))].sort(),
-        shops: [...new Set(decisions.map(item => item.shop))].sort(),
+        countries: [...new Set(decisions.flatMap(item => item.country.split(',')))].sort(),
+        shops: [...new Set(decisions.flatMap(item => inventoryShops(item.shop)))].sort(),
         brands: [...new Set(decisions.map(item => item.brand))].sort(),
     }), [decisions]);
 
     const visible = useMemo(() => {
         let base = statusFilter === 'all' ? decisions : decisions.filter(item => item.status === statusFilter);
-        if (countryFilter !== 'all') base = base.filter(item => item.country === countryFilter);
-        if (shopFilter !== 'all') base = base.filter(item => item.shop === shopFilter);
+        if (countryFilter !== 'all') base = base.filter(item => item.country.split(',').includes(countryFilter));
+        if (shopFilter !== 'all') base = base.filter(item => inventoryShops(item.shop).includes(shopFilter));
         if (brandFilter !== 'all') base = base.filter(item => item.brand === brandFilter);
         const sorted = [...base];
         if (sortKey === 'cost') sorted.sort((a, b) => b.cost - a.cost);
@@ -194,7 +187,7 @@ export const InventoryDecision: React.FC<{
                     <h2 className="flex items-center gap-2 text-sm font-bold text-slate-800">
                         <Boxes className="h-4 w-4 text-sky-500" />
                         表格 4：库存决策
-                        <span className="text-[11px] font-normal text-slate-400">按父体判断「补货 / 维持 / 清仓」，销量口径为近 {windowDays} 天</span>
+                        <span className="text-[11px] font-normal text-slate-400">按店铺和父体判断，销量取所选区间 {windowDays} 天</span>
                     </h2>
                 </div>
                 <div className="flex items-center gap-1 text-[11px]">
@@ -302,7 +295,7 @@ export const InventoryDecision: React.FC<{
                                     <td className="px-3 py-2 text-slate-600">{item.manager}</td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">{formatNumber(item.qty)}</td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{formatRMB(item.cost)}</td>
-                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{item.dailySales.toFixed(1)}</td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{item.status==='pool'||item.status==='unmatched'?'—':item.dailySales.toFixed(1)}</td>
                                     <td className={`px-3 py-2 text-right font-mono tabular-nums font-semibold ${
                                         item.daysOfSupply !== null && item.daysOfSupply <= 21 ? 'text-rose-600'
                                             : item.daysOfSupply !== null && item.daysOfSupply > 120 ? 'text-violet-600'
@@ -328,7 +321,7 @@ export const InventoryDecision: React.FC<{
             </div>
             <div className="flex items-center justify-between border-t border-slate-100 px-5 py-2 text-[10px] text-slate-400">
                 <span>展示占用资金前 30 个父体 · 点击行可按该父体聚焦</span>
-                <span className="inline-flex items-center gap-1"><ArrowDown className="h-3 w-3" />可售天数 = 库存 ÷ 近 {windowDays} 天日均销量</span>
+                <span className="inline-flex items-center gap-1"><ArrowDown className="h-3 w-3" />可售天数 = FBA 可售量 ÷ 所选 {windowDays} 天日均销量</span>
             </div>
         </section>
     );

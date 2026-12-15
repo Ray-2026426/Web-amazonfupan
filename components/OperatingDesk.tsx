@@ -2,13 +2,24 @@ import { matches, queue, ratio, topics, type Diagnosis, type Signal } from '../u
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, ClipboardList, Upload, Download, Search, Wallet, ChartNoAxesCombined, TrendingUp, TrendingDown, BellRing, Star, Package, Database, MousePointerClick, ChevronRight, BarChart3, Megaphone, RotateCcw, LineChart, X, SlidersHorizontal } from 'lucide-react';
 import type { ActionItem, AggregatedData, BusinessIssue, DataRow, FilterState, TargetRow } from '../types';
-import { formatDate, formatMoneyNoDecimals as money, getDailyAllocatedTarget } from '../utils';
+import { resolveProductImage, amazonImageUrl, type ProductImageLookup, formatDate, formatMoneyNoDecimals as money, getDailyAllocatedTarget } from '../utils';
 import { management, orderCvr, phase, productList, trafficReady, type Breakdown, type TaskDraft } from '../utils/workbench';
 import './operating-desk.css';
 
+function ProductPhoto({row,lookup}:{row:DataRow;lookup?:ProductImageLookup}){
+    const primary=resolveProductImage(lookup,{asin:row.child_asin,productName:row.product_name});
+    const backup=amazonImageUrl(row.child_asin);
+    const [failed,setFailed]=useState<string[]>([]);
+    const src=[primary,backup].find(url=>url && !failed.includes(url));
+    return <span className="od-photo">{src?
+        <img key={src} src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(old=>[...old,src])}/>:
+        <Package size={22} aria-label="暂无商品图"/>}</span>;
+}
+
 type DeskProps = {
+    imageLookup?:ProductImageLookup;
     view:'manage'|'operate'|'tasks'|'diagnose';
-    data?:{ dayCount:number; current:AggregatedData; currentRows:DataRow[]; elapsedTarget:AggregatedData | null;
+    data?:{ stockDate?:string|null; dayCount:number; current:AggregatedData; currentRows:DataRow[]; elapsedTarget:AggregatedData | null;
         target:AggregatedData; through:Date | null; hasCoverage:boolean; comparable:DataRow[] };
     targets:TargetRow[]; filters:FilterState; issues:BusinessIssue[]; actions:ActionItem[];
     drill:(scope:Partial<FilterState>,detail?:boolean)=>void;
@@ -86,7 +97,7 @@ function Records({actions,update,list,period,taskFocus,browse}:Pick<DeskProps,'a
 const cash=(v:number|null)=>v==null?'—':Math.abs(v)<10?(v<0?'−':'')+'$'+Math.abs(v).toFixed(2):money(v);
 const score=(p:Diagnosis)=>p.stars?p.stars.toFixed(1)+' ★':'—';
 const visits=(p:Diagnosis)=>trafficReady(p.now)?num(p.now.sessions):p.now.sessions?num(p.now.sessions)+' *':'待核';
-const daysLeft=(p:Diagnosis)=>p.cover==null?'—':p.cover.toFixed(1)+' 天';
+const daysLeft=(p:Diagnosis)=>p.row.stockPools?.length?'多站共享':p.cover==null?'—':p.cover.toFixed(1)+' 天';
 const snapshot=(p:Diagnosis)=>['毛利 '+cash(p.now.profit),'广告 '+cash(p.now.spend),'ACOS '+pct(p.acos),'评分 '+score(p),'Sessions '+visits(p),'订单 CVR '+pct(p.cvr),'可售 '+daysLeft(p)].join(' · ');
 const label=(s:Signal)=>s.level===1?'优先':s.level===2?'关注':s.topic;
 const signalFor=(p:Diagnosis,filter:string)=>p.signals.find(s=>s.topic===filter||s.title===filter)||p.signals[0];
@@ -163,7 +174,7 @@ const saveList=(list:Diagnosis[])=>{
     a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 
-export default function OperatingDesk({view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
+export default function OperatingDesk({imageLookup,view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
     const [by,setBy]=useState<Breakdown>('manager');
     const [query,setQuery]=useState('');
     const needle=useDeferredValue(query.trim().toLowerCase());
@@ -269,8 +280,10 @@ export default function OperatingDesk({view,data,targets,filters,actions,issues,
         return <article key={p.key}>
             <div className="od-between"><strong>{s&&<span className={'od-tag level'+s.level}>{label(s)}</span>}{s?.title||'未触发规则'}</strong>
                 <button className="od-link" onClick={()=>setDetail(p)}>{p.signals.length>1?'另有 '+(p.signals.length-1)+' 项':'详情'}<ChevronRight size={14}/></button></div>
-            <button className="od-product" title={r.product_name} onClick={()=>setDetail(p)}>{r.product_name||r.child_asin}</button>
-            <small>{r.country} · {r.child_asin} · {r.manager}</small>
+            <button className="od-product" title={r.product_name} onClick={()=>setDetail(p)}>
+                <ProductPhoto row={r} lookup={imageLookup}/>
+                <span><strong>{r.product_name||r.child_asin}</strong><small>{r.country} · {r.child_asin} · {r.manager}</small></span>
+            </button>
             <div className="od-card-kpis"><span>毛利 <strong className={tone(n.profit)}>{cash(n.profit)}</strong></span><span>ACOS <strong>{pct(p.acos)}</strong></span>
                 <span>评分 <strong>{score(p)}</strong></span><span>CVR <strong>{pct(p.cvr)}</strong></span></div>
             <div className="od-evidence">{s?.evidence||snapshot(p)}</div>
@@ -382,7 +395,8 @@ export default function OperatingDesk({view,data,targets,filters,actions,issues,
             </div>)}
             <div className="od-panel">{rules}</div>
         </>:<section className="od-panel od-operations">
-            <header><div><h2>店铺商品 <span className="od-total">{num(all.length)}</span></h2><small>{period}　·　流量可用 {coverage.ready}　双排名 {ranked}　评分 {coverage.rated}　领星匹配 {coverage.matched}</small></div>
+            <header><div><h2>店铺商品 <span className="od-total">{num(all.length)}</span></h2><small>{period}　·　流量可用 {coverage.ready}　双排名 {ranked}　评分 {coverage.rated}　领星匹配 {coverage.matched}</small>
+                {section==='口碑与库存' && <small>{data.stockDate?'库存快照 '+data.stockDate+' · 匹配 '+all.filter(p=>p.row.stockFromInventory).length+' / '+all.length+'，其余沿用业绩表':'库存取业绩表期末值'}</small>}</div>
                 <div className="od-controls"><label className="od-file"><Upload size={14}/> 导入领星补数<input type="file" accept=".json" onChange={async e=>{
                     const file=e.target.files?.[0]; e.target.value='';if(!file)return;
                     try{setError(await importTraffic(file));}
@@ -424,7 +438,7 @@ export default function OperatingDesk({view,data,targets,filters,actions,issues,
                     <td data-label={columns[6]}>{trend?.a.visits&&trend.b.visits?num(trend.a.sessions)+' → '+num(trend.b.sessions):'—'}<small title={trend?.label}>{trend?.label}</small></td>
                 </>:section==='口碑与库存'?<>
                     <td data-label={columns[2]}>{score(p)}<small>{p.change==null?'—':(p.change>0?'+':'')+p.change+' 星'}</small></td><td data-label={columns[3]}>{r.review_count?num(r.review_count):'—'}</td>
-                    <td data-label={columns[4]}>{cash(n.refunds)}<small>{pct(p.refund)}</small></td><td data-label={columns[5]}>{num(n.units)}</td><td data-label={columns[6]}>{r.stock_missing||!n.samples?'—':r.fba_sellable_qty}</td><td data-label={columns[7]}>{daysLeft(p)}</td>
+                    <td data-label={columns[4]}>{cash(n.refunds)}<small>{pct(p.refund)}</small></td><td data-label={columns[5]}>{num(n.units)}</td><td data-label={columns[6]}>{r.stock_missing||!n.samples?'—':r.fba_sellable_qty}<small>{r.stock_missing||!n.samples?'':r.stockPools?.length?'含共享库存':r.stockFromInventory?'库存快照':'业绩表'}</small></td><td data-label={columns[7]}>{daysLeft(p)}</td>
                 </>:<>
                     <td data-label={columns[2]}>{cash(n.revenue)}</td><td data-label={columns[3]} className={tone(n.profit)}>{cash(n.profit)}<small>{pct(ratio(n.profit,n.revenue))}</small></td>
                     <td data-label={columns[4]}>{cash(n.spend)}<small>{pct(p.acos)}</small></td><td data-label={columns[5]}>{score(p)}</td><td data-label={columns[6]}>{visits(p)}<small>{pct(p.cvr)}</small></td><td data-label={columns[7]}>{daysLeft(p)}</td>

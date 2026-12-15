@@ -22,15 +22,8 @@ export function WorkspaceNav({active,select,toggle,desktop,collapsed,open,tasks,
         <aside className="tl-rail" data-compact={compact} hidden={!desktop&&!open} aria-label="工作区导航">
             <div className="tl-brand">
                 <button onClick={()=>select('manage')} aria-label="TELOS 管理总览">
-                    <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
-                        <defs><linearGradient id="tlSymbol" x1="0" x2=".95" y1=".8" y2=".05">
-                            <stop stopColor="#5946b9"/><stop offset="1" stopColor="#947ae4"/>
-                        </linearGradient></defs>
-                        <rect width="36" height="36" rx="11" fill="url(#tlSymbol)"/>
-                        <path fill="#fff" d="M7 10h23l-4 5H7zm8 7h6v10l-6 3z"/>
-                        <path d="M21 17h4l-4 5z" fill="#d9cdfd"/>
-                    </svg>
-                    {!compact&&<span>TELOS</span>}
+                    <img alt="" className={compact?'tl-initial':'tl-wordmark'} width={compact?32:112} height={32}
+                        src={compact?'/favicon.svg?v=20261215':'/logo.svg?v=20261215'}/>
                 </button>
                 <button className="tl-icon" onClick={toggle} aria-label={label} title={label} aria-expanded={!compact}><Toggle size={17}/></button>
             </div>

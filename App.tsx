@@ -1,3 +1,4 @@
+import {ComparisonStrip} from './components/ComparisonStrip';
 import { WorkspaceNav, workspaces } from './components/WorkspaceNav';
 import { DateRangePicker } from './components/DateRangePicker';
 
@@ -10,7 +11,7 @@ import {
   analyzeDataCompleteness, 
   filterInventoryData, 
   aggregateInventoryData, 
-  cloudInventoryToRows,
+  cloudInventoryToRows, assignInventory, alignedRange, applyStockSnapshot,
   enrichTargetData, 
   getPeriodProgress,
   targetMatchesFilters,
@@ -58,7 +59,7 @@ import { trafficIndex, enrichTraffic, type TrafficPack } from './utils/traffic';
 import { addTask } from './utils/workbench';
 const OperatingDesk = lazyWithRetry(() => import('./components/OperatingDesk'));
 import { generateBusinessIssues } from './utils/businessRules';
-import { CLOUD_ENABLED, clearCloudToken, fetchCloudFreshness, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken } from './cloudData';
+import { CLOUD_ENABLED, clearCloudToken, fetchCloudFreshness, fetchCloudInventory, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken } from './cloudData';
 
 const DEFAULT_DATA_START = '2025-01-01';
 /** 稳定的空数组：避免每次渲染都造新引用，导致下游 useMemo 全部失效重算 */
@@ -172,6 +173,7 @@ const App: React.FC = () => {
   /** 云端库存快照原始行（fact_inventory） */
   const [cloudInventoryRaw, setCloudInventoryRaw] = useState<Record<string, unknown>[]>([]);
   /** 库存快照的业务日期（用于表格 3 的「数据时刻」提示） */
+  const [localInventoryDate,setLocalInventoryDate]=useState('');
   const [cloudInventoryDate, setCloudInventoryDate] = useState('');
   const [refundData, setRefundData] = useState<RefundRow[]>([]);
   const [reviewData, setReviewData] = useState<ReviewRow[]>([]);
@@ -276,11 +278,8 @@ const App: React.FC = () => {
    * 图片对照表。父体本身没有图，所以额外传入业绩明细，
    * 让「父 ASIN」能沿用其销量最高子体的图片。
    */
-  const productImageLookup = useMemo<ProductImageLookup | null>(() => {
-      if (productImageData.length === 0) return null;
-      const salesRows = cloudRows.length > 0 ? cloudRows : performanceData;
-      return buildProductImageLookup(productImageData, salesRows);
-  }, [productImageData, cloudRows, performanceData]);
+  const [cloudImages,setCloudImages] = useState<ProductImageRow[]>([]);
+  const [inventoryMessage,setInventoryMessage] = useState('');
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudStatus, setCloudStatus] = useState('');
@@ -430,9 +429,9 @@ const App: React.FC = () => {
       try {
         const headers = { Authorization: `Bearer ${cloudToken}` };
         const [dayResponse, monthResponse, weekResponse] = await Promise.all([
-          fetch('/api/trend?mode=day&periods=90', { headers }),
+          fetch('/api/trend?mode=day&periods=31', { headers }),
           fetch('/api/trend?mode=month&periods=24', { headers }),
-          fetch('/api/trend?mode=week&periods=52', { headers }),
+          fetch('/api/trend?mode=week&periods=12', { headers }),
         ]);
         const day = dayResponse.ok ? await dayResponse.json() : null;
         const month = monthResponse.ok ? await monthResponse.json() : null;
@@ -499,6 +498,7 @@ const App: React.FC = () => {
               const meta = savedFilters as AppMeta | null;
               if (meta?.dataStartDate) setDataStartDate(meta.dataStartDate);
               if (meta?.dataEndDate) setDataEndDate(meta.dataEndDate);
+              if (meta?.inventoryDate) setLocalInventoryDate(meta.inventoryDate);
               if (meta?.lastImportedAt) setLastImportedAt(meta.lastImportedAt);
 
           } catch (e) {
@@ -587,7 +587,7 @@ const App: React.FC = () => {
               });
               const rowsPromise = fetchCloudRows(startDate, endDate, cloudToken, signal, rows => {
                   if (!signal.aborted) applyRows(rows);
-              }).then(rows => {
+              }, freshnessPromise).then(rows => {
                   if (!signal.aborted) applyRows(rows);
                   return { rows, error: null };
               }, error => ({ rows: null, error }));
@@ -611,7 +611,7 @@ const App: React.FC = () => {
                   if (cache.size >= 2 && oldest !== undefined) cache.delete(oldest);
                   cache.set(key, { at: now, rows: result.rows, targets, latestDate: freshness.latest_date, status });
               }
-              if (productImageData.length === 0) loadProductImages();
+
           } catch (error) {
               if (signal.aborted) return;
               const message = error instanceof Error ? error.message : String(error);
@@ -661,67 +661,30 @@ const App: React.FC = () => {
       }).catch(error => setPersistenceError(`读取本地状态失败：${String(error)}`));
   };
 
-  /**
-   * 商品图片：合并两个来源（上传的图片表优先，库存快照里的领星主图兜底）。
-   * 库存快照可能比业绩数据晚到几分钟，所以这里做成可重试的独立函数。
-   */
-  const loadProductImages = () => {
-      if (!cloudToken) return;
-      const headers = { Authorization: `Bearer ${cloudToken}` };
-      void Promise.all([
-          fetch('/api/product-images', { headers }).then(response => (response.ok ? response.json() : null)).catch(() => null),
-          fetch('/api/inventory', { headers }).then(response => (response.ok ? response.json() : null)).catch(() => null),
-      ]).then(([imagePayload, inventoryPayload]) => {
-          // 库存快照顺带拿到：表格 3 与商品图片都靠它
-          if (Array.isArray(inventoryPayload?.rows)) {
-              setCloudInventoryRaw(inventoryPayload.rows);
-              if (inventoryPayload.date) setCloudInventoryDate(String(inventoryPayload.date));
-          }
-          const uploaded = Array.isArray(imagePayload?.rows) ? imagePayload.rows : [];
-          const fromInventory = (Array.isArray(inventoryPayload?.rows) ? inventoryPayload.rows : [])
-              .filter((row: { pic_url?: string }) => row.pic_url && /^https?:\/\//i.test(String(row.pic_url)))
-              .map((row: { pic_url: string; asin?: string; product_name?: string }) => ({
-                  sku: '',
-                  product_name: row.product_name || '',
-                  image_url: row.pic_url,
-                  asin: row.asin || '',
-              }));
-          const merged = [...uploaded, ...fromInventory];
-          if (merged.length) setProductImageData(merged);
-      }).catch(() => { /* 图片源缺失不影响主流程 */ });
-  };
-
-  /** 图片兜底重试：云端刷新（每 15 分钟）或库存快照晚到时再拉一次 */
-  useEffect(() => {
-      if (!CLOUD_ENABLED || !cloudToken || !cloudConnected) return;
-      if (productImageData.length > 0) return;
-      loadProductImages();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudConnected, cloudToken, cloudRefreshTick, productImageData.length]);
-
-  /** 库存快照：连上云端就拉最新一天，云端刷新时再拉（表格 3 的数据来源） */
-  useEffect(() => {
-      if (!CLOUD_ENABLED || !cloudToken || !cloudConnected) return;
-      let cancelled = false;
-      fetch('/api/inventory', { headers: { Authorization: `Bearer ${cloudToken}` } })
-          .then(response => (response.ok ? response.json() : null))
-          .then(payload => {
-              if (cancelled) return;
-              if (Array.isArray(payload?.rows) && payload.rows.length) {
-                  setCloudInventoryRaw(payload.rows);
-                  if (payload.date) setCloudInventoryDate(String(payload.date));
-              }
-          })
-          .catch(() => { /* 库存失败不影响主流程 */ });
-      return () => { cancelled = true; };
-  }, [cloudConnected, cloudToken, cloudRefreshTick]);
+  useEffect(()=>{
+      if (!CLOUD_ENABLED || !cloudToken || !cloudConnected || dataSource!=='cloud') {
+          setCloudInventoryRaw([]);setCloudInventoryDate('');setCloudImages([]);setInventoryMessage('');
+          return;
+      }
+      const controller=new AbortController();
+      const signal=controller.signal;
+      setInventoryMessage('正在核对库存快照…');
+      fetchCloudInventory(cloudToken,signal).then(({rows,date})=>{
+          if(signal.aborted)return;
+          setCloudInventoryRaw(rows);setCloudInventoryDate(date);setInventoryMessage('');
+      }).catch(e=>{if(!signal.aborted)setInventoryMessage('库存读取失败 · '+e.message);});
+      fetch('/api/product-images',{headers:{Authorization:'Bearer '+cloudToken},signal})
+        .then(r=>r.ok?r.json():null).then(p=>{if(!signal.aborted && Array.isArray(p?.rows))setCloudImages(p.rows)})
+        .catch(()=>{ /* 库存图片仍可用 */ });
+      return ()=>controller.abort();
+  },[cloudToken,cloudConnected,cloudRefreshTick,dataSource]);
 
   const visibleCloudRows = cloudRowsRange === `${filters.startDate}|${filters.endDate}` ? cloudRows : EMPTY_ROWS;
   /** 数据源开关：云端 / 本地导入。云端连上后仍可切回自己上传的数据 */
   const useCloudData = CLOUD_ENABLED && Boolean(cloudToken) && dataSource === 'cloud';
-  /** 云端库存快照（每日）→ 库存行；为 0 时回退到本地导入的库龄报表 */
+  /** 云端库存读失败时不能混入本地库存 */
   const cloudInventoryRows = useMemo(() => cloudInventoryToRows(cloudInventoryRaw), [cloudInventoryRaw]);
-  const effectiveInventory = useCloudData && cloudInventoryRows.length > 0 ? cloudInventoryRows : inventoryData;
+  const effectiveInventory = useCloudData ? cloudInventoryRows : inventoryData;
   const baseDaily = useMemo(()=>useCloudData ? enrichTraffic(visibleCloudRows,traffic,'day',cloudCutoff) : EMPTY_ROWS,
       [visibleCloudRows,traffic,cloudCutoff,useCloudData]);
   const basePerformance = useMemo(()=>useCloudData ? baseDaily : enrichTraffic(performanceData,traffic,'month',dataEndDate),
@@ -754,34 +717,19 @@ const App: React.FC = () => {
       return matchingTargets.filter(row=>row.month>=from&&row.month<=to);
   },[matchingTargets,filters.startDate,filters.endDate]);
   const activeRawData = useCloudData ? displayDailyData : displayPerformanceData;
+  const inventoryDate=useCloudData?cloudInventoryDate:localInventoryDate;
   const effectiveCutoff = useCloudData ? cloudCutoff : dataEndDate;
 
   /** 库存行的负责人/品牌从业绩数据补全（库存快照本身不带这两个维度） */
-  const inventoryWithMeta = useMemo(() => {
-      if (!effectiveInventory.length) return effectiveInventory;
-      const meta = new Map<string, { manager: string; brand: string; country: string }>();
-      for (const row of displayPerformanceData) {
-          if (row.child_asin && !meta.has(row.child_asin)) meta.set(row.child_asin, { manager: row.manager || '', brand: row.brand || '', country: row.country || '' });
-          if (row.parent_asin && !meta.has(row.parent_asin)) meta.set(row.parent_asin, { manager: row.manager || '', brand: row.brand || '', country: row.country || '' });
+  const inventoryWithMeta = useMemo(()=>assignInventory(effectiveInventory,displayPerformanceData),[effectiveInventory,displayPerformanceData]);
+  const productImageLookup = useMemo<ProductImageLookup>(() => {
+      const photos:ProductImageRow[]=[];
+      if(useCloudData) for(const r of cloudInventoryRaw){
+          if(typeof r.pic_url==='string' && /^https?:\/\//i.test(r.pic_url))
+              photos.push({sku:String(r.msku||''),asin:String(r.asin||''),product_name:String(r.product_name||''),image_url:r.pic_url});
       }
-      if (meta.size === 0) {
-          return effectiveInventory.map(item => ({
-              ...item,
-              manager: (item.manager || '').trim() || '未归属',
-              brand: (item.brand || '').trim() || '未归属',
-              country: (item.country || '').trim() || '未归属',
-          }));
-      }
-      return effectiveInventory.map(item => {
-          const hit = meta.get(item.asin) || meta.get(item.parent_asin);
-          return {
-              ...item,
-              manager: (hit?.manager || item.manager || '').trim() || '未归属',
-              brand: (hit?.brand || item.brand || '').trim() || '未归属',
-              country: (hit?.country || item.country || '').trim() || '未归属',
-          };
-      });
-  }, [effectiveInventory, displayPerformanceData]);
+      return buildProductImageLookup([...photos,...(useCloudData?cloudImages:productImageData)],displayPerformanceData);
+  },[productImageData,cloudImages,cloudInventoryRaw,displayPerformanceData,useCloudData]);
 
   // --- 2. Save Filters + data coverage when they change ---
   useEffect(() => {
@@ -789,12 +737,13 @@ const App: React.FC = () => {
           const meta: AppMeta = {
               filters,
               dataStartDate,
+              inventoryDate:localInventoryDate,
               dataEndDate,
               lastImportedAt,
           };
           saveToDB('meta', meta).catch(e => setPersistenceError(`筛选设置保存失败：${String(e)}`));
       }
-  }, [filters, dataStartDate, dataEndDate, lastImportedAt, isRestoringData, performanceData, cloudConnected]);
+  }, [filters, dataStartDate, dataEndDate, localInventoryDate, lastImportedAt, isRestoringData, performanceData, cloudConnected]);
 
   useEffect(() => {
       if (!isRestoringData) {
@@ -848,6 +797,7 @@ const App: React.FC = () => {
         filters: newFilters,
         dataStartDate: coverage.dataStartDate || DEFAULT_DATA_START,
         dataEndDate: coverage.dataEndDate,
+        inventoryDate:slots.inventory?.name.match(/(20\d{2})(\d{2})(\d{2})(?=-|\.)/)?.slice(1).join('-'),
         lastImportedAt: Date.now(),
     };
     return {
@@ -872,6 +822,7 @@ const App: React.FC = () => {
             setWeeklyData(newWeekly);
             setTargetData(newTargets);
             setInventoryData(newInventory);
+            setLocalInventoryDate(nextMeta.inventoryDate||'');
             setRefundData(newRefunds);
             setReviewData(newReviews);
             setProductImageData(newImages);
@@ -964,16 +915,27 @@ const App: React.FC = () => {
           return weekly.complete || !main.rows.length ? weekly : main;
       };
       const selected=select(periods.current,progress.through||end);
-      const currentRows = selected.rows;
+      const useStock=inventoryDate && progress.through && formatDate(progress.through)===effectiveCutoff && inventoryDate>=effectiveCutoff;
+      const currentRows = useStock?applyStockSnapshot(selected.rows,effectiveInventory):selected.rows;
       if (!currentRows.length) return null;
       const hasCoverage=!!progress.through && selected.complete;
       const compare=(period:typeof periods.current)=>{
-          if(!hasCoverage || progress.ratio!==1)return [];
-          const base=select(period);
-          return base.complete ? base.rows : [];
+          const empty={rows:[] as DataRow[],average:null,period};
+          if(!hasCoverage)return empty;
+          const same=alignedRange(periods.current,period,progress.through);
+          if(same){
+              const exact=select(same);
+              if(exact.complete)return {...empty,rows:exact.rows,period:same};
+          }
+          if(progress.ratio===1 || start.getDate()!==1 || start.getMonth()!==end.getMonth() ||
+             end.getDate()!==new Date(end.getFullYear(),end.getMonth()+1,0).getDate())return empty;
+          // A full archived month can only serve as a daily average. Never feed it into anomaly totals.
+          const whole=select(period);
+          return {...empty,average:whole.complete && whole.rows.length?aggregateData(whole.rows):null};
       };
-      const lastRows=compare(periods.last);
-      const yearRows=compare(periods.year);
+      const prior=compare(periods.last), annual=compare(periods.year);
+      const lastRows=prior.rows;
+      const yearRows=annual.rows;
       const current = aggregateData(currentRows);
       const last = lastRows.length ? aggregateData(lastRows) : null;
       const year = yearRows.length ? aggregateData(yearRows) : null;
@@ -1003,6 +965,12 @@ const App: React.FC = () => {
           currentRows,
           lastRows,
           comparable:lastRows,
+          stockDate:useStock?inventoryDate:null,
+          comparison:[
+            {label:'环比',period:prior.period,base:last??prior.average,daily:!!prior.average},
+            {label:'同比',period:annual.period,base:year??annual.average,daily:!!annual.average},
+          ],
+
           grain:currentRows[0]?.granularity || selected.grain,
           dayCount:hasCoverage?Math.round((Date.parse(formatDate(progress.through))-Date.parse(filters.startDate))/86400000)+1:0,
           yearRows,
@@ -1012,7 +980,7 @@ const App: React.FC = () => {
           elapsedTarget,
           hasCoverage,
       };
-  }, [activeRawData, periodTargets, matchingTargets, inventoryWithMeta, filters, effectiveCutoff, displayWeeklyData, useCloudData]);
+  }, [activeRawData, periodTargets, matchingTargets, inventoryWithMeta, inventoryDate, effectiveInventory, filters, effectiveCutoff, displayWeeklyData, useCloudData]);
 
   /** 经营异常雷达：核心指标毛利额 → 三维（销量/客单价/毛利率）→ 根因 → 动作 */
   const radar = useMemo(() => {
@@ -1046,7 +1014,7 @@ const App: React.FC = () => {
   const mainRef=useRef<HTMLElement>(null);
   useEffect(()=>{mainRef.current?.scrollTo({top:0})},[homeView]);
   const desk=(
-                            <OperatingDesk view={homeView==='overview'?'manage':homeView} data={processedData} targets={periodTargets}
+                            <OperatingDesk imageLookup={productImageLookup} view={homeView==='overview'?'manage':homeView} data={processedData} targets={periodTargets}
                                 importTraffic={importTraffic} hasTraffic={!!traffic} filters={filters} issues={businessIssues} actions={businessActions}
                                 create={draft=>setBusinessActions(prev=>addTask(prev,draft))}
                                 update={handleUpdateAction} taskFocus={taskFocus} showTasks={id=>{setTaskFocus(id);setHomeView('tasks')}}
@@ -1136,6 +1104,7 @@ const App: React.FC = () => {
       <div className="tl-body" inert={!isDesktop && sidebarOpen}>
         <header className="tl-topbar">
             {!isDesktop&&<button type="button" className="tl-icon" aria-label="打开菜单和筛选" onClick={toggleSidebar}><Menu size={19}/></button>}
+            <img className="tl-wordmark tl-mobile-logo" width="80" height="24" src="/logo.svg?v=20261215" alt="TELOS"/>
             <div className="tl-range">
                 <DateRangePicker startDate={filters.startDate} endDate={filters.endDate} periodMode={periodMode}
                     canUseDay={cloudConnected&&useCloudData} onChange={changeRange}/>
@@ -1303,12 +1272,15 @@ const App: React.FC = () => {
                                 <div>
                                     <strong>数据口径</strong>
                                     <p>{addBackFbaFee?'毛利已加回 FBA 国际运费。':'毛利沿用领星原始值，未加回 FBA 国际运费。'}</p>
-                                    {processedData?.pacingRatio!=null && processedData.pacingRatio<1 && <p>本期未结束，暂停整期环比与同比。</p>}
+                                    {processedData?.pacingRatio!=null && processedData.pacingRatio<1 && <p>未结月优先比较同天数。若只有整月归档，单列本期日均与基期整月日均，明细表不混用。</p>}
+                                    {processedData?.stockDate && <p>库存优先取 {processedData.stockDate} 同店铺同 ASIN 快照，未匹配的商品沿用业绩表。</p>}
                                     <p>金额均为美元。序时目标按已过自然日分摊。</p>
                                 </div>
                             </details>
                         </div>
                     </div>
+                    {processedData && (homeView==='manage'||homeView==='overview') &&
+                        <ComparisonStrip data={processedData} start={filters.startDate} />}
                     {(homeView==='manage'||homeView==='operate'||homeView==='tasks') && (
                         <Suspense fallback={<LoadingBar/>}>
                             {desk}
@@ -1375,19 +1347,22 @@ const App: React.FC = () => {
 
                     {/* 4. Inventory Table */}
                     {processedData && (
-                        <section id="inventory"><InventoryTable 
+                        <section id="inventory">
+                        {useCloudData && inventoryMessage && <p role="status" className="p-3">{inventoryMessage}{cloudInventoryDate?' · 暂显 '+cloudInventoryDate+' 快照':''}</p>}
+                        {(!useCloudData || !!cloudInventoryDate) && <InventoryTable
                             data={processedData.inventory} 
                             inventoryRows={processedData.invRows}
-                            snapshotDate={cloudInventoryDate}
+                            snapshotDate={useCloudData?cloudInventoryDate:localInventoryDate}
                             onOpenDetail={() => { setDetailType('Inventory'); setDetailModalOpen(true); }}
-                        /></section>
+                        />}</section>
                     )}
 
                     {/* 4.6 库存决策：父体级判断补货 / 维持 / 清仓 */}
                     {processedData && (
                         <InventoryDecision
                             rows={processedData.invRows}
-                            salesRows={activeRawData}
+                            salesRows={processedData.currentRows}
+                            dayCount={processedData.dayCount}
                             imageLookup={productImageLookup}
                             onFocusParent={asin => focusEntity('parentAsins', asin)}
                         />

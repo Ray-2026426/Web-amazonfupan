@@ -1,7 +1,7 @@
 
 import React, { useMemo } from 'react';
 import { InventoryAggregated, InventoryRow } from '../types';
-import { formatNumber, formatPercent, formatRMB } from '../utils';
+import { inventoryShops, formatNumber, formatPercent, formatRMB } from '../utils';
 import { Search, Clock } from 'lucide-react';
 
 interface InventoryTableProps {
@@ -105,6 +105,11 @@ export const InventoryTable: React.FC<InventoryTableProps> = ({ data, inventoryR
             <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-[linear-gradient(135deg,#0f172a_0%,#172554_100%)] px-5 py-4 text-white">
                 <div className="flex flex-wrap items-center gap-3 text-sm font-bold tracking-[0.08em]">
                     <span>FBA 库存与库龄结构</span>
+                    <span className="text-xs font-normal text-slate-200">
+                        {new Set(inventoryRows.flatMap(r=>inventoryShops(r.shop_name))).size} 店铺 · {new Set(inventoryRows.map(r=>r.brand).filter(v=>v && v!=='未归属')).size} 品牌 · {inventoryRows.length.toLocaleString()} 行
+                        {inventoryRows.some(r=>inventoryShops(r.shop_name).length>1) && ' · 多站共享仓仅计一次'}
+                        {inventoryRows.some(r=>r.brand==='未归属') && ' · '+inventoryRows.filter(r=>r.brand==='未归属').length+' 行待归属'}
+                    </span>
                     {snapshotDate && (
                         <div className="flex items-center gap-1.5 rounded-2xl border border-white/20 bg-white/10 px-2.5 py-1">
                             <Clock className="h-3.5 w-3.5 text-slate-300" />
