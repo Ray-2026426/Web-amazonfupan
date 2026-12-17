@@ -1,3 +1,4 @@
+import {orderIdentity} from './sales-checks.mjs';
 /**
  * 领星 API 返回 → 本系统 DataRow 的纯转换层
  *
@@ -217,7 +218,7 @@ export function toDataRow({ shop, row, cost, date, fieldMap }) {
         product_name: pickText('product_name') || legacyProductName(row),
 
         sales_quantity: pickNumber('sales_quantity'),
-        order_quantity: pickNumber('order_quantity'),
+        order_quantity: count('order_quantity'),
         sales_amount: pickNumber('sales_amount'),
         gross_profit: pickNumber('gross_profit'),
         stock_missing: count('fba_sellable_qty') == null,
@@ -321,7 +322,7 @@ export function hasMeaningfulCost(cost) {
         Math.abs(num(cost.fba_storage_fee)) +
         Math.abs(num(cost.fulfillment_fee)) +
         Math.abs(num(cost.refund_amount)) +
-        Math.abs(num(cost.selling_fee));
+        Math.abs(num(cost.selling_fee)) + Math.abs(num(cost.fba_international_inbound_fee));
     return total > 0.005;
 }
 
@@ -334,7 +335,8 @@ export function extractProductLinks(opRows) {
     const map = new Map();
     for (const r of opRows || []) {
         const pl = (r.price_list || [])[0] || {};
-        const asin = pl.asin || r.asin;
+        const {sid,asin,shopCount}=orderIdentity(r);
+        if(shopCount>1)continue;
         const msku = r.msku || r.local_sku || r.local_sku_name || pl.msku || pl.local_sku || pl.seller_sku || pl.sku;
         if (!asin || !msku) continue;
         const key = `${msku}|${asin}`;
@@ -343,7 +345,7 @@ export function extractProductLinks(opRows) {
             msku: String(msku),
             asin: String(asin),
             local_name: (pl.local_name || r.local_name || pl.item_name || '').slice(0, 300) || null,
-            sid: String((r.sids || [])[0] ?? pl.sid ?? '') || null,
+            sid,
         });
     }
     return map;
@@ -353,10 +355,12 @@ export function extractProductLinks(opRows) {
 export function mergeOrderProfit(opRows, { firstMileField = 'logistics_costs' } = {}) {
     const map = new Map();
     for (const r of opRows || []) {
-        const pl = (r.price_list || [])[0] || {};
-        const sid = String((r.sids || [])[0] ?? pl.sid ?? '');
-        const asin = pl.asin;
-        if (!asin || !sid) continue;
+        const {sid,asin}=orderIdentity(r);
+        if (!asin || !sid) {
+            if(hasMeaningfulCost(r) || abs(r.shared_fba_international_inbound_fee)>0.005)
+                throw Error('订单利润成本缺少唯一店铺或 ASIN，停止归并，保留原数据');
+            continue;
+        }
         const key = `${sid}|${asin}`;
         const cur = map.get(key) || { ...EMPTY_COST };
         cur.refund_amount += abs(r.refund_amount);
@@ -448,9 +452,10 @@ export function aggregateRows(rows, granularity) {
             acc._lastDate = '';
             buckets.set(key, acc);
         }
-        for (const f of SUM_FIELDS) acc[f] += num(r[f]);
+        for (const f of SUM_FIELDS) if (acc[f] != null) acc[f] += num(r[f]);
         if (r.sessions_status === 'missing' || r.sessions_status === 'pending') acc.sessions_status = 'pending';
         else if (!acc.sessions_status || acc.sessions_status === 'cost_only') acc.sessions_status = r.sessions_status;
+        if (r.order_quantity == null && r.sessions_status !== 'cost_only') acc.order_quantity = undefined;
         if (r.page_views == null && r.sessions_status !== 'cost_only') acc._missingViews = true;
         if (r.page_views != null) acc.page_views = (acc.page_views ?? 0) + r.page_views;
         if (r.bsr_rank && (!acc.rank_date || (r.rank_date || r.date) >= acc.rank_date)) {
@@ -489,6 +494,25 @@ export function validateSnapshot({ dailyRows, rawPPRows, shops, dates, currency,
     if (!Array.isArray(shops) || shops.length === 0) errors.push('店铺列表为空');
     if (!dates.length) errors.push('日期区间为空');
     if (failedShopCalls > 0) errors.push(`${failedShopCalls} 个店铺查询失败，拒绝发布不完整数据`);
+
+    // Check the same keys used by replace_fact_daily before the first day is uploaded.
+    const expectedDays=new Set(dates);
+    const daysSeen=new Set(), identities=new Set();
+    const shopsInScope=new Set((shops||[]).map(shop=>String(shop.id)));
+    for(const r of dailyRows){
+        const id=JSON.stringify([r.date,String(r.sid),r.asin]);
+        if(!expectedDays.has(r.date)||!shopsInScope.has(String(r.sid))||!r.asin||r.asin==='-'){
+            errors.push('业绩记录缺少日期、有效店铺或 ASIN，或记录超出取数范围');
+            break;
+        }
+        if(identities.has(id)){
+            errors.push('同一天同店铺出现重复 ASIN，拒绝替换');
+            break;
+        }
+        identities.add(id);
+        daysSeen.add(r.date);
+    }
+    if(!errors.length && daysSeen.size!==expectedDays.size)errors.push('存在整天缺失的业务日期，拒绝部分发布');
 
     // 店铺覆盖：有销量的店铺必须都被拉到
     const shopsWithSales = new Set(dailyRows.filter((r) => r.sales_amount > 0).map((r) => r.shop_name));

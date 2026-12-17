@@ -172,7 +172,7 @@ const DEFAULT_SUBTABLE_AI_SYSTEM = `【身份与数据边界】
 
 **第2层 结果与结构**：收入（销售额、销量等）与主要成本/消耗（广告、退款、费用等），及广告占比、CPO 等综合指标（以数据中实际列为准）。
 
-**第3层 效率/操纵杆**：转化（如 CVR、与转化相关表述）、广告（ACoS/ROAS/CPC/CTR 等，以数据中有者为准）、质量（退货/退款、评分相关）、价格（客单价/均价，以数据中有者为准）。
+**第3层 效率/操纵杆**：转化（如 CVR、与转化相关表述）、广告（ACoS/ROAS/CPC/CTR 等，以数据中有者为准）、质量（退货/退款、评分相关）、价格（成交均价/均价，以数据中有者为准）。
 
 **第4层 流量/燃料**：展示、点击、Sessions/自然或广告流量等（以子表为流量/广告类时重点使用）。
 
@@ -223,7 +223,7 @@ const PL_TREND_METRICS_SOURCE = [
     { title: '毛利额', key: 'gross_profit', formatter: formatMoneyNoDecimals, diffType: 'percent' },
     { title: '毛利率', key: 'gross_margin', formatter: formatPercent, diffType: 'absolute_percent' },
     { title: 'FBA可售', key: 'fba_sellable_qty', formatter: formatNumber, diffType: 'percent' },
-    { title: '客单价', key: 'avg_ticket', formatter: formatPrice, diffType: 'percent' },
+    { title: '成交均价', key: 'avg_ticket', formatter: formatPrice, diffType: 'percent' },
     { title: '评分', key: 'average_rating', formatter: (v: number) => v.toFixed(1), diffType: 'absolute_val' },
     { title: '头程占比', calculator: (d: AggregatedData) => safeRatio(d.first_mile_cost, d.sales_amount), formatter: formatPercent, diffType: 'absolute_percent' },
     { title: '采购占比', calculator: (d: AggregatedData) => safeRatio(d.procurement_cost, d.sales_amount), formatter: formatPercent, diffType: 'absolute_percent' },
@@ -1044,7 +1044,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                     triggerCalculator: true 
                 },
                 { title: 'FBA可售', key: 'fba_sellable_qty', formatter: formatNumber, diffType: 'percent' },
-                { title: '客单价', key: 'avg_ticket', formatter: formatPrice, diffType: 'percent' },
+                { title: '成交均价', key: 'avg_ticket', formatter: formatPrice, diffType: 'percent' },
                 { 
                     title: '评分',
                     headerRender: (

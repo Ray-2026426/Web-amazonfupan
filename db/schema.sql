@@ -1062,3 +1062,18 @@ create or replace trigger guard_dashboard_target_capacity
 create or replace trigger guard_dashboard_product_links_capacity
     before insert or update on public.product_links
     for each statement execute function public.guard_dashboard_storage_capacity();
+
+-- 跨来源销售额对账，仅管理接口读取。缺失来源保留 NULL。
+create table if not exists public.sales_checks (
+  date date not null,
+  currency text not null,
+  checked_at timestamptz not null,
+  product_amount numeric not null,
+  order_amount numeric,
+  detail jsonb not null,
+  differences jsonb not null default '{}'::jsonb,
+  primary key (date, currency)
+);
+alter table public.sales_checks enable row level security;
+revoke all on table public.sales_checks from public, anon, authenticated;
+grant select, insert, update on table public.sales_checks to service_role;

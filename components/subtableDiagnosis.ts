@@ -151,7 +151,7 @@ type MetricDef = {
 const PL_SPECS: MetricDef[] = [
     { id: 'pl_gross_profit', short: '毛利额', kind: 'key', key: 'gross_profit', higherIsBetter: true },
     { id: 'pl_gross_margin', short: '毛利率', kind: 'key', key: 'gross_margin', higherIsBetter: true },
-    { id: 'pl_avg_ticket', short: '客单价', kind: 'key', key: 'avg_ticket', higherIsBetter: true },
+    { id: 'pl_avg_ticket', short: '成交均价', kind: 'key', key: 'avg_ticket', higherIsBetter: true },
     { id: 'pl_sales_q', short: '销量', kind: 'key', key: 'sales_quantity', higherIsBetter: true },
     { id: 'pl_fm', short: '头程占比', kind: 'title', matchTitle: '头程占比', higherIsBetter: false },
     { id: 'pl_procure', short: '采购占比', kind: 'title', matchTitle: '采购占比', higherIsBetter: false },
@@ -167,10 +167,10 @@ const TR_SPECS: MetricDef[] = [
     { id: 'tr_cpc', short: 'CPC', kind: 'title', matchTitle: 'CPC', higherIsBetter: false },
     {
         id: 'tr_ticket',
-        short: '客单价',
+        short: '成交均价',
         kind: 'fn',
         getValue: (d) => safeRatio(d.sales_amount, d.sales_quantity),
-        labelFor: '客单价(销额/销量)',
+        labelFor: '成交均价(销额/销量)',
         higherIsBetter: true,
     },
     { id: 'tr_cvr', short: '广告CVR', kind: 'title', matchTitle: '广告CVR', higherIsBetter: true },

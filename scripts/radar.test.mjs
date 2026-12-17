@@ -81,3 +81,33 @@ test('没有上期与去年同期时不做同比/环比判断', () => {
   assert.equal(report.core.mom, null);
   assert.equal(report.core.attainment, null);
 });
+
+const line=(child,orders,extra={})=>({child_asin:child,country:'美国',shop_name:'甲',order_quantity:orders,
+  sessions:20000,sessions_status:'reported',sales_quantity:1000,sales_amount:100000,gross_profit:20000,
+  fba_sellable_qty:5000,clicks:20,impressions:1000,...extra});
+test('标准报表以订单量计算订单 CVR，单均件数减少不得被判转化下滑',()=>{
+  const base={current:agg({sales_quantity:700,gross_profit:10000}),last:agg(),target,
+    currentRows:[line('A',100,{sales_quantity:700})],lastRows:[line('A',100)]};
+  const check=r=>buildRadarReport(r).findings.find(f=>f.id==='volume-cvr');
+  assert.equal(check(base),undefined);
+  assert.ok(check({...base,currentRows:[line('A',70)]}));
+  for(const row of [line('A',null),line('A',70,{sessions_status:'pending'}),line('A',70,{traffic_conflict:true})])
+    assert.equal(check({...base,currentRows:[row]}),undefined);
+});
+test('报表组合量价率按先后顺序分解，零销量不能按零均价解释',()=>{
+  const input={current:agg({sales_quantity:800,sales_amount:72000,gross_profit:7200}),last:agg(),target};
+  const mix=buildRadarReport(input).mix;
+  assert.equal(mix.volumeEffect,-4000);
+  assert.equal(mix.aspEffect,-1600);
+  assert.equal(mix.volumeEffect+mix.aspEffect+mix.marginEffect,-12800);
+  assert.equal(buildRadarReport({...input,current:agg({sales_quantity:0})}).mix.aspEffect,null);
+});
+test('诊断书按覆盖天数计算日销，独立子体可以下钻，单边记录不虚报增减',()=>{
+  const test={current:agg({sales_quantity:700,gross_profit:8000,fba_sellable_qty:100}),last:null,year:agg(),target,dayCount:7,
+    currentRows:[line('A',100,{sales_amount:70000})],yearRows:[line('A',110),line('X',20)]};
+  const finding=buildRadarReport(test).findings.find(v=>v.id==='volume-stock');
+  assert.equal(finding.evidence[1].value,'100.0');
+  assert.match(finding.title,/去年同期/);
+  assert.deepEqual(finding.drillAsins.map(a=>[a.asin,a.child]),[['A',true]]);
+  assert.ok(!buildRadarReport({...test,currentRows:[line('A',100,{stock_missing:true})]}).findings.some(v=>v.id==='volume-stock'));
+});

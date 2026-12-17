@@ -1,5 +1,8 @@
 
 export interface DataRow {
+  sid?:string;
+  currency?:string;
+  missing_fields?:string[];
   id: string;
   date: string; // YYYY-MM-DD
   granularity?: PeriodMode;
@@ -134,6 +137,13 @@ export interface ReviewRow {
 
 // New: Search Term Analysis Data Row
 export interface SearchTermRow {
+    date?:string;
+    advertised_asin?:string;
+    sid?:string;
+    shop_name?:string;
+    country?:string;
+    currency?:string;
+    placement?:string;
     targeting: string;      // 投放 (Keyword/Target)
     match_type: string;     // 匹配方式
     search_term: string;    // 用户搜索词
@@ -410,11 +420,16 @@ export interface ActionItem {
     acceptance?: string;
     productKey?: string;
     signalTitle?: string;
+    relatedSignals?: {title:string; evidence:string}[];
     baselineFilters?: FilterState;
     baselineGrossProfit?: number;
     latestGrossProfit?: number;
     lastEvaluatedAt?: number;
-    resultType?: 'effective' | 'no_improvement' | 'false_alarm' | 'observe';
+    baseline?: {start:string; end:string; days:number; source:string; corrected:boolean; captured:number;
+        profit:number; revenue:number; units:number; spend:number; cvr:number|null; stock:number|null; version:string};
+    safeguard?:string;
+    history?:{at:number; note:string; conclusion:string; period?:string; evidence?:string; source?:string; corrected?:boolean}[];
+    resultType?: 'insufficient' | 'effective'  | 'no_improvement' | 'false_alarm' | 'observe';
     resultNote?: string;
     reviewedAt?: number;
 }

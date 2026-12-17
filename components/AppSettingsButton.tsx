@@ -1,3 +1,4 @@
+import {timingSummary,resetTimings} from '../utils/timings';
 import React, { useEffect, useRef, useState } from 'react';
 import { Settings, Sun, Moon, X } from 'lucide-react';
 import {
@@ -12,9 +13,26 @@ import {
 } from './appSettings';
 import { useEscClose } from './useEscClose';
 
+function TimingDetails() {
+    const [rows, setRows] = useState(timingSummary);
+    return <details className="text-[11px] text-slate-600" onToggle={e=>{if(e.currentTarget.open)setRows(timingSummary())}}>
+        <summary className="cursor-pointer font-semibold">本机性能 · P75</summary>
+        {rows.length ? <>
+            <table className="mt-2 w-full text-right tabular-nums">
+                <thead><tr><th className="text-left">项目</th><th>次数</th><th>毫秒</th></tr></thead>
+                <tbody>{rows.map(r=><tr key={r.label}><td className="text-left">{r.label}</td><td>{r.count}</td><td>{r.p75}</td></tr>)}</tbody>
+            </table>
+            <button type="button" className="mt-2 underline" onClick={()=>{resetTimings();setRows([])}}>清空耗时记录</button>
+        </> : <p className="mt-1">暂无耗时记录</p>}
+        <p className="mt-1">每项最近 100 次，首屏和详情按显示帧估算。仅首屏耗时在本标签页刷新后保留。</p>
+    </details>;
+}
+
 export const AppSettingsButton: React.FC<{
     /** 云端数据源相关：原来是顶栏的一排按钮，现在收进设置面板 */
     cloudEnabled?: boolean;
+    hasCloudToken?: boolean;
+    onRefreshCloud?: () => void;
     cloudConnected?: boolean;
     cloudLoading?: boolean;
     /** 云端数据截止日，正常状态不占版面，显示在这里 */
@@ -29,7 +47,7 @@ export const AppSettingsButton: React.FC<{
     /** 毛利修正：把 FBA 国际运费加回毛利 */
     addBackFbaFee?: boolean;
     onToggleFbaFee?: (next: boolean) => void;
-}> = ({ cloudEnabled = false, cloudConnected = false, cloudLoading = false, cloudCutoff = '', cloudLastSync = '', dataSource = 'cloud', onChangeDataSource, onOpenCloudLogin, onOpenCloudAdmin, addBackFbaFee = true, onToggleFbaFee }) => {
+}> = ({ cloudEnabled = false, hasCloudToken, onRefreshCloud, cloudConnected = false, cloudLoading = false, cloudCutoff = '', cloudLastSync = '', dataSource = 'cloud', onChangeDataSource, onOpenCloudLogin, onOpenCloudAdmin, addBackFbaFee = true, onToggleFbaFee }) => {
     const [open, setOpen] = useState(false);
     const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
     const panelRef = useRef<HTMLDivElement>(null);
@@ -59,7 +77,7 @@ export const AppSettingsButton: React.FC<{
     return (
         <div ref={panelRef} className="relative">
             {open && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                <div className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-9rem)] w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
                     <div className="mb-3 flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-700">总控设置</span>
                         <button
@@ -133,7 +151,7 @@ export const AppSettingsButton: React.FC<{
                                 <div className="mb-1.5 flex items-center justify-between">
                                     <span className="text-[11px] font-semibold text-slate-500">数据源</span>
                                     <span className={`text-[10px] font-semibold ${cloudConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
-                                        {cloudLoading ? '云端加载中…' : cloudConnected ? `已连接${cloudCutoff ? ` · 截止 ${cloudCutoff}` : ''}` : '未连接'}
+                                        {dataSource === 'local' ? '本地导入' : cloudLoading ? '云端加载中…' : cloudConnected ? `已连接${cloudCutoff ? ` · 截止 ${cloudCutoff}` : ''}` : '未连接'}
                                     </span>
                                 </div>
                                 <div className="grid grid-cols-2 gap-1.5">
@@ -152,16 +170,15 @@ export const AppSettingsButton: React.FC<{
                                         数据管理
                                     </button>
                                 </div>
-                                {cloudConnected && (cloudCutoff || cloudLastSync) && (
-                                    <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
-                                        {cloudCutoff ? `最新数据 ${cloudCutoff}` : ''}
-                                        {cloudCutoff && cloudLastSync ? ' · ' : ''}
-                                        {cloudLastSync ? `上次同步 ${cloudLastSync}` : ''}
-                                    </p>
+                                {hasCloudToken && dataSource === 'cloud' && (
+                                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                        {cloudConnected && cloudLastSync && <span className="text-slate-500">上次同步 {cloudLastSync}</span>}
+                                        <button type="button" disabled={cloudLoading} onClick={onRefreshCloud}
+                                            className="font-semibold text-sky-700 disabled:opacity-50">刷新云端数据</button>
+                                    </div>
                                 )}
-                                {cloudConnected && onChangeDataSource && (
+                                {hasCloudToken && onChangeDataSource && (
                                     <div className="mt-2">
-                                        <div className="mb-1 text-[10px] text-slate-400">数据源</div>
                                         <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
                                             {([['cloud', '云端'], ['local', '本地导入']] as const).map(([value, label]) => (
                                                 <button
@@ -199,6 +216,7 @@ export const AppSettingsButton: React.FC<{
                                 </span>
                             </button>
                         </div>
+                        <TimingDetails/>
                     </div>
                 </div>
             )}

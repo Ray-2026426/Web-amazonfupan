@@ -112,7 +112,7 @@ export const AnomalyCardBoard: React.FC<{
                 <div>
                     <h3 className="text-base font-bold text-slate-900">毛利变化归因</h3>
                     <p className="mt-1 text-[11px] text-slate-500">
-                        {board.compareLabel || '对比期未就绪'} · 仅比较完整周期，点击卡片聚焦对应范围。
+                        {board.compareLabel || '对比期未就绪'} · 仅比较完整周期。{board.unmatched>0&&'另有 '+board.unmatched+' 项缺少一侧记录，未参与判断。'}
                     </p>
                 </div>
                 <div className="flex flex-wrap gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200">

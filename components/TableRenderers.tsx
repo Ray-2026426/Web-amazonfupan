@@ -229,7 +229,7 @@ export const PLTable: React.FC<TableProps> = ({ current, last, year, onOpenDetai
             formatter: formatNumber 
         },
         { 
-            header: "客单均价", 
+            header: "成交均价",
             current: current.avg_ticket, 
             last: { val: getVal(last, 'avg_ticket'), diffType: 'percent' as const },
             year: { val: getVal(year, 'avg_ticket'), diffType: 'percent' as const },

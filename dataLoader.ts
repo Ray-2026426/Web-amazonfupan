@@ -469,6 +469,13 @@ export const extractImageUrl = (raw: unknown): string => {
 
 // NEW: Search Term Aliases
 export const SEARCH_TERM_ALIASES: Record<string, string[]> = {
+    date:['日期','date','报告日期'],
+    advertised_asin:['advertised asin','advertised_asin','广告商品ASIN','广告商品 asin','推广的ASIN'],
+    sid:['sid','店铺ID','店铺 ID'],
+    shop_name:['店铺','店铺名称','shop_name','seller name'],
+    country:['站点','国家','country'],
+    currency:['币种','currency'],
+    placement:['广告位','placement'],
     'targeting': ['投放', 'targeting', 'keyword', 'target'],
     'match_type': ['匹配方式', 'match type', 'match_type'],
     'search_term': ['用户搜索词', 'customer search term', 'search term', 'query'],
@@ -707,6 +714,9 @@ function readTraffic(row: Record<string, unknown>, headers: Record<string, strin
     data.sessions = sessions ?? 0;
     data.sessions_status = sessions == null ? 'missing' : sessions === 0 && data.sales_quantity > 0 ? 'pending' : 'reported';
     data.stock_missing = count('fba_sellable_qty') == null;
+    data.missing_fields = ['first_mile_cost','procurement_cost','storage_fee','fba_fee','refund_cost','platform_commission',
+        'ad_spend','sp_spend','sp_sales','sb_spend','sb_sales','sd_spend','sd_sales','sbv_spend','sbv_sales']
+        .filter(k=>!String(get(k)??'').trim() || /^[-—]+$/.test(String(get(k)).trim()));
     data.ads_missing = ['ad_orders','ad_sales','ad_spend','impressions','clicks'].some(k=>!String(get(k)??'').trim() || /^[-—]+$/.test(String(get(k)).trim()));
     data.order_quantity = count('order_quantity');
     data.page_views = count('page_views');
@@ -1197,7 +1207,9 @@ export const parseSearchTermReport = async (file: File): Promise<ParsedDataResul
             const key = headerMap[header];
             const val = row[header];
             if (key) {
-                if (['targeting', 'match_type', 'search_term', 'campaign_name', 'ad_group_name', 'portfolio_name'].includes(key)) {
+                if (key === 'date') newRow.date = formatExcelDate(val);
+                else if (key === 'country') newRow.country = normalizeCountry(String(val??'').trim());
+                else if (['targeting', 'match_type', 'search_term', 'campaign_name', 'ad_group_name', 'portfolio_name','advertised_asin','sid','shop_name','country','currency','placement'].includes(key)) {
                     newRow[key] = String(val).trim();
                 } else {
                     newRow[key] = parseNumber(val);
@@ -1206,7 +1218,7 @@ export const parseSearchTermReport = async (file: File): Promise<ParsedDataResul
         });
 
         // Fallback for Spend if not present but CPC and Clicks are
-        if (newRow.spend === 0 && newRow.clicks > 0 && newRow.cpc > 0) {
+        if (!String(row[debug.mappedColumns.spend]??'').trim() && newRow.clicks > 0 && newRow.cpc > 0) {
             newRow.spend = newRow.clicks * newRow.cpc;
         }
 

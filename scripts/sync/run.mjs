@@ -15,6 +15,8 @@
  *   manifest.json       —— 已同步过的日期、最近一次同步状态（给前端显示"数据截至日"）
  *   runs/<ts>.json      —— 每次运行的审计日志（调用次数、校验结果、耗时）
  */
+import {fetchReportPages,readPatchDay,validateRunMode} from './report-pages.mjs';
+import { fetchByShop, salesCheck, valueOfAmount, orderIdentity } from './sales-checks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,49 +94,11 @@ function getClient() {
     return client;
 }
 
-const STRING_PAGING = new Set(['query_order_profit_list']);
-const TOOL_MAX_PAGE = {
-    query_order_profit_list: 200,
-    query_product_performance_asin_lists: 500,
-};
-
-async function fetchPaged(toolId, baseParams) {
-    const asString = STRING_PAGING.has(toolId);
-    const pageSize = Math.min(PAGE, TOOL_MAX_PAGE[toolId] || PAGE);
-    const rows = [];
-    let offset = 0;
-    let total = null;
-    let totalSum = null;
-    let emptyRetries = 0;
-    while (total === null || rows.length < total) {
-        const d = await getClient().call(toolId, {
-            ...baseParams,
-            offset: asString ? String(offset) : offset,
-            length: asString ? String(pageSize) : pageSize,
-        });
-        calls += 1;
-        if (total === null) {
-            total = d.total ?? 0;
-            totalSum = d.total_sum ?? null;
-        }
-        const page = d.list || [];
-        rows.push(...page);
-        if (page.length === 0) {
-            // 领星偶发返回空页（限流/超时），但总数还没取完：等几秒重试同一 offset
-            if (rows.length < total && emptyRetries < 2) {
-                emptyRetries += 1;
-                log(`  ${toolId} offset=${offset} 返回空页（${rows.length}/${total}），${3 * emptyRetries}s 后重试`);
-                await new Promise((resolve) => setTimeout(resolve, 3000 * emptyRetries));
-                continue;
-            }
-            break;
-        }
-        emptyRetries = 0;
-        offset += pageSize;
-        if (offset > 500000) break;
-    }
-    if (rows.length !== total) throw new Error(`${toolId} 分页不完整：${rows.length}/${total}`);
-    return { total, total_sum: totalSum, list: rows };
+function fetchPaged(toolId,baseParams) {
+    return fetchReportPages(toolId,baseParams,{pageSize:PAGE,call:(tool,args)=>{
+        calls++;
+        return getClient().call(tool,args);
+    }});
 }
 
 /** 订单利润的公共参数（全量与逐店铺回退共用） */
@@ -158,28 +122,21 @@ const orderProfitParams = (date) => ({
  * 这时退回「逐店铺」查询：每个店铺行数少，能完整取回。
  */
 async function fetchOrderProfit(date, shops) {
+    const byShop=()=>fetchByShop(shops,sid=>fetchPaged('query_order_profit_list',{...orderProfitParams(date),sids:sid}));
+    if(SHOP_LIMIT>0)return byShop();
     try {
-        return await fetchPaged('query_order_profit_list', orderProfitParams(date));
+        const result=await fetchPaged('query_order_profit_list', orderProfitParams(date));
+        const ambiguous=result.list.some(row=>{
+            const {sid,asin}=orderIdentity(row);
+            return (!sid||!asin)&&(hasMeaningfulCost(row)||abs(row.shared_fba_international_inbound_fee)>0.005);
+        });
+        if(!ambiguous)return result;
+        log(date+' 成本归属不唯一，按店铺重取');
     } catch (error) {
         if (!String(error.message || '').includes('分页不完整')) throw error;
-        log(`${date} 订单利润分页不完整，改为逐店铺拉取（${shops.length} 个店铺）`);
-        const list = [];
-        let total = 0;
-        let totalSum = null;
-        for (const shop of shops) {
-            const sid = String(shop.id);
-            try {
-                const part = await fetchPaged('query_order_profit_list', { ...orderProfitParams(date), sids: sid });
-                list.push(...(part.list || []));
-                total += part.total ?? (part.list || []).length;
-                if (!totalSum) totalSum = part.total_sum ?? null;
-            } catch (shopError) {
-                log(`  ${date} 店铺 ${sid} 订单利润失败：${String(shopError.message || '').slice(0, 100)}`);
-            }
-        }
-        log(`${date} 逐店铺合计 ${list.length} 行（声明 ${total} 行）`);
-        return { total: list.length, total_sum: totalSum, list };
+        log(date+' 订单利润分页不完整，按店铺重取');
     }
+    return byShop();
 }
 
 /* ------------------------ 取数：本地快照 ------------------------ */
@@ -218,7 +175,7 @@ function pickRow(row, extra = {}) {
             .filter(k => row[k] != null && row[k] !== '').map(k => [k, row[k]])
     );
     for (const f of TEXT_FIELDS) out[f] = row[f] ?? '';
-    for (const f of NUMERIC_FIELDS) out[f] = Number(row[f] ?? 0);
+    for (const f of NUMERIC_FIELDS) out[f] = f === 'order_quantity' && row[f] == null ? null : Number(row[f] ?? 0);
     return out;
 }
 
@@ -361,22 +318,10 @@ async function saveProductLinks(linkMap) {
  *   2. 补上「只有成本、当天无销量」的 ASIN 行，修正毛利偏高
  * 逐日「读出当天整行 → 改完 → 原子替换」，失败只影响当天。
  */
-async function readFactDaily(date) {
-    const rows = [];
-    for (let offset = 0; offset < 20000; offset += 1000) {
-        const url = `${SUPABASE_URL}/rest/v1/fact_daily?select=*&date=eq.${date}&currency=eq.${CURRENCY}&limit=1000&offset=${offset}`;
-        const res = await fetch(url, {
-            headers: {
-                apikey: SUPABASE_KEY,
-                ...(SUPABASE_KEY.startsWith('eyJ') ? { Authorization: `Bearer ${SUPABASE_KEY}` } : {}),
-            },
-        });
-        if (!res.ok) throw new Error(`读取 ${date} 失败：HTTP ${res.status}`);
-        const page = await res.json();
-        rows.push(...page);
-        if (page.length < 1000) break;
-    }
-    return rows;
+function readFactDaily(date) {
+    return readPatchDay({date,currency:CURRENCY,baseUrl:SUPABASE_URL,headers:{
+        apikey:SUPABASE_KEY,...(SUPABASE_KEY.startsWith('eyJ')?{Authorization:'Bearer '+SUPABASE_KEY}:{})
+    }});
 }
 
 async function runPatch({ dates, usedShops, startedAt, range }) {
@@ -417,7 +362,7 @@ async function runPatch({ dates, usedShops, startedAt, range }) {
                 added += 1;
             }
 
-            const expected = op.total_sum ? num(op.total_sum.gross_profit) : null;
+            const expected = valueOfAmount(op.total_sum?.gross_profit);
             const actual = rows.reduce((sum, row) => sum + num(row.gross_profit), 0);
             await postgrest('rpc/replace_fact_daily', {
                 p_date: date,
@@ -472,6 +417,7 @@ async function runPatch({ dates, usedShops, startedAt, range }) {
 }
 
 async function main() {
+    validateRunMode({patch:PATCH,dryRun:DRY_RUN,fixtures:FIXTURES,shopLimit:SHOP_LIMIT,upload:UPLOAD});
     const startedAt = new Date().toISOString();
     const controls = FIXTURES ? { settings: { enabled: true, lookback_days: 3 }, fieldMappings: new Map() } : await loadControls();
     const explicitRange = arg('from') && arg('to');
@@ -487,11 +433,17 @@ async function main() {
     runContext = { startedAt, range };
     log(`范围 ${range.from} ~ ${range.to}（${dates.length} 天${CLI_DATES.length ? '，按指定日期列表' : ''}），币种 ${CURRENCY}${FIXTURES ? '，离线模式' : ''}${PATCH ? '，补丁模式（只回填运费与成本行）' : ''}`);
 
-    const shops = FIXTURES ? fixtureShops() : (await getClient().call('get_my_sids', null)).list || [];
+    const catalog=FIXTURES?{list:fixtureShops()}:await getClient().call('get_my_sids',null);
+    const shops=catalog.list;
+    if(!Array.isArray(shops)||!shops.length||(catalog.total!=null&&Number(catalog.total)!==shops.length))
+        throw Error('店铺目录为空或未完整返回');
+    if(shops.some(r=>!r.id)||new Set(shops.map(r=>String(r.id))).size!==shops.length)
+        throw Error('店铺目录存在缺失或重复店铺 ID');
     const activeShops = shops.filter((s) => !Number(s.is_concept));
     const usedShops = SHOP_LIMIT > 0 ? activeShops.slice(0, SHOP_LIMIT) : activeShops;
     log(`店铺 ${usedShops.length} 个（总计 ${shops.length}，概念店铺已排除 ${shops.length - activeShops.length}）`);
 
+    if (!usedShops.length) throw Error('没有可同步店铺');
     if (PATCH) {
         await runPatch({ dates, usedShops, startedAt, range });
         return;
@@ -505,6 +457,7 @@ async function main() {
     const productLinks = new Map();
     /** 每天拿「我算的毛利合计」和「领星自己返回的 total_sum」对账 */
     const reconciliations = [];
+    const audits = [];
 
     for (const date of dates) {
         // 1) 订单利润 → 成本
@@ -517,8 +470,8 @@ async function main() {
         const costMap = mergeOrderProfit(op.list);
         for (const [key, value] of extractProductLinks(op.list)) productLinks.set(key, value);
         costByDate.set(date, costMap);
-        const expectedGrossProfit = op.total_sum ? num(op.total_sum.gross_profit) : null;
-        const expectedAmount = op.total_sum ? num(op.total_sum.amount) : null;
+        const expectedGrossProfit = valueOfAmount(op.total_sum?.gross_profit);
+        const expectedAmount = valueOfAmount(op.total_sum?.amount);
         log(`${date} 订单利润 ${op.list.length} 行 → ${costMap.size} 个 (店铺,ASIN) 成本`);
         const rowsBefore = allRows.length;
 
@@ -567,6 +520,8 @@ async function main() {
                 if (volume !== num(payload.total_sum.volume)) throw new Error(`${date} 店铺 ${sid} 销量与领星汇总不一致`);
             }
             for (const row of payload.list || []) {
+                if(row.rdate&&row.rdate!==date)throw Error('产品表现业务日期与请求不符');
+                if(row.sid!=null&&String(row.sid)!==sid)throw Error('产品表现店铺与请求不符');
                 if (!KEEP_ZERO && !isActiveRow(row)) continue;
                 allRows.push(
                     toDataRow({
@@ -592,9 +547,9 @@ async function main() {
         const opMeta = new Map();
         for (const row of op.list || []) {
             const price = (row.price_list || [])[0] || {};
-            const sid = String((row.sids || [])[0] ?? price.sid ?? '');
-            if (!sid || !price.asin) continue;
-            const key = `${sid}|${price.asin}`;
+            const {sid,asin}=orderIdentity(row);
+            if (!sid || !asin) continue;
+            const key = sid+'|'+asin;
             if (!opMeta.has(key)) opMeta.set(key, { product_name: price.local_name || '' });
         }
         let costOnlyAdded = 0;
@@ -615,6 +570,7 @@ async function main() {
         const dateRows = allRows.slice(rowsBefore);
         const actualGrossProfit = dateRows.reduce((sum, r) => sum + num(r.gross_profit), 0);
         const actualAmount = dateRows.reduce((sum, r) => sum + num(r.sales_amount), 0);
+        audits.push(salesCheck(date, CURRENCY, dateRows, op, startedAt));
         reconciliations.push({ date, expectedGrossProfit, actualGrossProfit, expectedAmount, actualAmount });
         if (expectedGrossProfit !== null) {
             const diff = actualGrossProfit - expectedGrossProfit;
@@ -754,6 +710,8 @@ async function main() {
             report,
         });
         // 每日对账结果单独落库，数据质量页据此标出「与领星差异过大」的日期
+        await postgrest('sales_checks', audits, 'date,currency')
+            .catch(() => log('⚠ 销售额跨表对账未保存，请检查 sales_checks 表及写入权限'));
         await saveDailyChecks(reconciliations).catch((error) => log(`⚠ 对账结果写入失败：${String(error.message || error)}`));
         await saveProductLinks(productLinks);
     }
@@ -763,7 +721,7 @@ async function main() {
 
 main().catch(async (e) => {
     console.error(`✗ 同步失败：${e.message}`);
-    if (!FIXTURES && runContext && SUPABASE_URL && SUPABASE_KEY) {
+    if (!DRY_RUN && !FIXTURES && runContext && SUPABASE_URL && SUPABASE_KEY) {
         try {
             await postgrest('sync_runs', [{
                 started_at: runContext.startedAt,

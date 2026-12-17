@@ -23,7 +23,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRule[] = [
         id: 'sales-pacing-risk',
         name: '销售额 KR 序时风险',
         category: 'goal',
-        description: '销售额是支撑毛利额的规模 KR；低于序时时，判断是流量、转化、客单价还是供给问题。',
+        description: '销售额是支撑毛利额的规模 KR；低于序时时，判断是流量、转化、成交均价还是供给问题。',
         thresholdLabel: '销售额 KR 序时达成 < 90%',
     },
     {
@@ -116,9 +116,9 @@ const buildSalesChain = (
         },
         {
             id: 'ticket',
-            label: '客单价',
+            label: '成交均价',
             status: !last ? 'check' : avgTicketChange < -0.08 ? 'triggered' : 'check',
-            evidence: !last ? `当前客单价 ${formatMoneyNoDecimals(current.avg_ticket)}` : `客单价变化 ${avgTicketChange >= 0 ? '+' : ''}${formatPercent(avgTicketChange)}`,
+            evidence: !last ? `当前成交均价 ${formatMoneyNoDecimals(current.avg_ticket)}` : `成交均价变化 ${avgTicketChange >= 0 ? '+' : ''}${formatPercent(avgTicketChange)}`,
             nextAction: '检查是否有低价款占比上升、促销过重或高客单产品断货。',
         },
         {
@@ -235,7 +235,7 @@ export const generateBusinessIssues = ({
             severity: salesPacing < 0.75 ? 'critical' : 'warning',
             evidence: `当前销售额 ${formatMoneyNoDecimals(current.sales_amount)}，序时 KR ${formatMoneyNoDecimals(target.sales_amount * pacing)}，序时达成 ${formatPercent(salesPacing)}`,
             impact: `规模 KR 存在 ${formatMoneyNoDecimals(Math.max(0, target.sales_amount * pacing - current.sales_amount))} 的序时缺口，需要解释其对毛利额核心目标的影响。`,
-            recommendation: '定位销售缺口来自流量、转化、客单价还是供给，并判断它是否正在拖累毛利额。',
+            recommendation: '定位销售缺口来自流量、转化、成交均价还是供给，并判断它是否正在拖累毛利额。',
             suggestedOwner: owner,
             suggestedDueDate: getDueDate(salesPacing < 0.75 ? 'critical' : 'warning'),
             diagnosticChain: buildSalesChain(current, last, inventory),

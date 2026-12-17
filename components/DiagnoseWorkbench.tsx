@@ -39,7 +39,7 @@ export const DiagnoseWorkbench: React.FC<{
     dayCount:number; through:string; daily:boolean; processBoard:React.ReactNode;
     imageLookup: ProductImageLookup | null;
     onOpenCard: (card: AnomalyCard) => void;
-    onFocusAsin: (asin: string) => void;
+    onFocusAsin: (asin: string,shop?:string,country?:string) => void;
     onPickDay: (asin: string, date: string) => void;
 }> = ({ current, last, currentRows, lastRows, yearRows, rows, dayCount, through, daily, processBoard, imageLookup, onOpenCard, onFocusAsin, onPickDay }) => {
     const [tab, setTab] = useState<TabId>(readTab);

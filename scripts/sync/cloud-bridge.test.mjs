@@ -1,3 +1,6 @@
+import {reviewSales} from './review-sales.mjs';
+import {fetchReportPages,readPatchDay,validateRunMode} from './report-pages.mjs';
+import {orderIdentity,fetchByShop} from './sales-checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_FIELD_PATHS, extractProductLinks, hasMeaningfulCost, mergeOrderProfit, resolveField, toCostOnlyRow, toDataRow, validateSnapshot } from './mapper.mjs';
@@ -6,6 +9,116 @@ import adminHandler from '../../api/admin.js';
 import exportHandler from '../../api/export.js';
 import targetsHandler from '../../api/targets.js';
 import productImagesHandler from '../../api/product-images.js';
+import dataHandler from '../../api/data.js';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+
+async function moduleUrl(file, transform = source => source) {
+  const source = transform(await readFile(new URL('../../' + file, import.meta.url), 'utf8'));
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  return 'data:text/javascript;base64,' + Buffer.from(outputText).toString('base64');
+}
+const timingsUrl = await moduleUrl('utils/timings.ts');
+const utilsUrl = await moduleUrl('utils.ts');
+const { fetchCloudRows, fetchCloudInventory, fetchCloudTargets } = await import(await moduleUrl('cloudData.ts', source =>
+  source.replace("'./utils/timings'", JSON.stringify(timingsUrl)).replace("'./utils'", JSON.stringify(utilsUrl)).replaceAll('import.meta.env.', '({}).')));
+
+test('跨月明细从前端到接口逐段分页，保留完整月归档，不丢边界日', async t => {
+  const token = 'read-only-test-token-long-enough';
+  const env = { SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SECRET_KEY: 'only-test', DASHBOARD_READ_TOKEN: token };
+  const before = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const key in env) if (before[key] === undefined) delete process.env[key]; else process.env[key] = before[key];
+  });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.startsWith('/api/data?')) {
+      const response = { setHeader() {}, status(code) { this.code = code; return this; },
+        json(body) { return Response.json(body, { status: this.code }); } };
+      return dataHandler({ url, method: 'GET', headers: { authorization: options.headers.Authorization } }, response);
+    }
+    const { pathname, searchParams: query } = new URL(url);
+    const monthly = pathname.endsWith('/v_fact_month');
+    const low = query.get(monthly ? 'period' : 'date').slice(4);
+    const total = ({ '2026-10-15': 1343, '2026-11': 2001, '2026-12-01': 1050 })[low] || 0;
+    const offset = Number(query.get('offset'));
+    const count = Math.min(total - offset, Number(query.get('limit')));
+    if (total) calls.push([low, offset]);
+    const rows = Array.from({ length: count }, (_, i) => ({
+      sid: 1, asin: String(offset + i), ...(monthly ? { period: low } : { date: low }),
+    }));
+    return Response.json(rows, { headers: { 'Content-Range': '*/' + total } });
+  });
+  let partial;
+  const rows = await fetchCloudRows('2026-10-15', '2026-12-15', token, undefined, data => { partial = data; });
+  assert.equal(partial.length, 4394);
+  assert.equal(rows.filter(r => r.granularity === 'month').length, 2001);
+  assert.deepEqual(calls, [['2026-10-15', 0], ['2026-10-15', 1000], ['2026-11', 0],
+    ['2026-11', 1000], ['2026-11', 2000], ['2026-12-01', 0], ['2026-12-01', 1000]]);
+});
+
+test('业绩重页、短页或总数变化均拒绝展示，重试成功后只提示失败的对比期', async t => {
+  let fault = 'duplicate', displayed = 0, warnings = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(url, 'https://example.org').searchParams;
+    if (q.get('from') !== '2026-12-15') return Response.json({}, { status: 503 });
+    const offset = Number(q.get('offset'));
+    const count = offset ? (fault === 'short' ? 0 : 1) : 1000;
+    const rows = Array.from({ length: count }, (_, i) => ({ date: '2026-12-15', id: String(i + (fault === 'duplicate' ? 0 : offset)) }));
+    return Response.json({ rows, parts: 1, total: offset && fault === 'changed' ? 1002 : 1001, granularity: 'day' });
+  });
+  const load = () => fetchCloudRows('2026-12-15', '2026-12-15', 'test', undefined,
+    rows => { displayed = rows.length; }, undefined, () => warnings++);
+  for (fault of ['duplicate', 'short', 'changed']) await assert.rejects(load(), /重复|缺失|更新中/);
+  assert.equal(displayed, 0);
+  fault = '';
+  assert.equal((await load()).length, 1001);
+  assert.equal(displayed, 1001);
+  assert.equal(warnings, 1);
+});
+
+test('未结月可使用等长完整周对比，密码错误直接提示重新连接', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.headers.Authorization !== 'Bearer test') return Response.json({}, { status: 401 });
+    const q = new URL(url, 'https://example.org').searchParams;
+    calls.push([q.get('from'), q.get('to')]);
+    const date = q.get('from');
+    const granularity = date === '2026-11-01' ? 'week' : 'month';
+    return Response.json({ parts: 1, total: 1, granularity, rows: [{ id: date, date, granularity }] });
+  });
+  const freshness = Promise.resolve({ latest_date: '2026-12-07', daily_first: '2026-11-01' });
+  const rows = await fetchCloudRows('2026-12-01', '2026-12-31', 'test', undefined, undefined, freshness);
+  assert.equal(rows.find(row => row.date === '2026-11-01').granularity, 'week');
+  assert.ok(calls.some(([from, to]) => from === '2026-11-01' && to === '2026-11-07'));
+  assert.equal(calls.length, 3);
+  await assert.rejects(fetchCloudRows('2026-12-01', '2026-12-31', 'wrong'), /密码不正确/);
+});
+
+test('45,518 行库存按固定日期并发读取，按页排序，中途换快照则放弃', async t => {
+  let changed = false, active = 0, peak = 0;
+  const total = 45518, date = '2026-12-15';
+  t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(url, 'https://example.org').searchParams;
+    const offset = Number(q.get('offset'));
+    if (offset) assert.equal(q.get('date'), date);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    const rows = Array.from({ length: Math.min(total - offset, 1000) }, (_, i) => ({ sid: 1, msku: offset + i }));
+    return Response.json({ date: changed && offset === 2000 ? '2026-12-16' : date, total, rows,
+      nextOffset: offset + rows.length < total ? offset + rows.length : null });
+  });
+  const result = await fetchCloudInventory('test');
+  assert.equal(peak, 4);
+  assert.equal(result.rows.length, total);
+  assert.ok(result.rows.every((row, index) => row.msku === index));
+  changed = true;
+  await assert.rejects(fetchCloudInventory('test'), /更新中/);
+});
 
 test('订单利润行能提取 MSKU ↔ ASIN 对照（图片表按 SKU 导出时靠它翻译）', () => {
   const links = extractProductLinks([
@@ -297,7 +410,7 @@ test('daily export and target reads require separate passwords and paginate by d
     const target = new URL(url);
     calls.push(target);
     if (target.pathname.endsWith('/target_imports')) return { ok: true, json: async () => target.searchParams.get('offset') === '0' ? [{ id: '00000000-0000-4000-8000-000000000001' }] : [] };
-    if (target.pathname.endsWith('/target_rows')) return { ok: true, json: async () => [{ payload: { month: '2026-10', sales_amount_target: 100 } }] };
+    if (target.pathname.endsWith('/target_rows')) return { ok: true, headers:new Headers({'content-range':'0-0/1'}), json: async () => [{ row_no:0, payload: { month: '2026-10', sales_amount_target: 100 } }] };
     return { ok: true, json: async () => [{ date: '2026-10-19', sales_amount: 50 }] };
   };
   const response = () => ({ code: 200, body: null, setHeader() { return this; }, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } });
@@ -454,4 +567,89 @@ test('跨越日明细清理边界的自然周优先读取周归档，不与残�
     assert.equal(week.granularity,'week');
     assert.equal(week.sales_quantity,17);
  }finally{globalThis.fetch=original;for(const k in env)if(before[k]===undefined)delete process.env[k];else process.env[k]=before[k]}
+});
+
+test('目标分页校验批次、范围、行号和行数，拒绝短页及跨批混用', async t=>{
+  const item={month:'2026-12',sales_amount_target:10};
+  const first={active:true,batch:'A',total:1001,rows:Array(1000).fill(item),firstRow:0,lastRow:999,nextOffset:1000};
+  const last={active:true,batch:'A',total:1001,rows:[item],firstRow:1000,lastRow:1000,nextOffset:null};
+  let patch={};
+  t.mock.method(globalThis,'fetch',async url=>Response.json(url.endsWith('offset=0')?first:{...last,...patch}));
+  const read=()=>fetchCloudTargets('2026-12-01','2026-12-12','test');
+  assert.equal((await read()).rows.length,1001);
+  for (patch of [{batch:'B'},{total:1002},{active:false},{rows:[]},{firstRow:999},{rows:[{month:'2026-11'}]}]){
+    await assert.rejects(read(),/目标表批次/);
+  }
+});
+
+test('领星短页按实收偏移，空页重试且订单利润保留字符串参数',async()=>{
+  const offsets=[];
+  const result=await fetchReportPages('query_order_profit_list',{},{
+    retry:async n=>assert.equal(n,1),call:async(_tool,{offset,length})=>{
+      assert.equal(length,'200');
+      offsets.push(offset);
+      return {total:'3',list:offsets.length===2?[]:[{msku:'M'+offset}]};
+    }
+  });
+  assert.equal(result.list.length,3);
+  assert.deepEqual(offsets,['0','1','1','2']);
+});
+test('领星分页总数或汇总变化、重复行、空页未补齐均拒绝发布',async()=>{
+  const run=pages=>fetchReportPages('query_product_performance_asin_lists',{},{
+    call:async()=>pages.shift(),retry:async()=>{}});
+  const a={total:2,total_sum:{amount:10},list:[{asin:'A'}]};
+  const b={total:2,list:[{asin:'B'}]};
+  for(const pages of [[a,a],[a,{...b,total:3}],[a,{...b,total_sum:{amount:20}}],
+      [{list:[]}],[a,...Array(3).fill({total:2,list:[]})]])await assert.rejects(run(pages),/分页不完整/);
+});
+test('成本禁止按首行分摊，逐店限定不能混入别店，单值 sid 有效',async()=>{
+  const both={sids:[1],price_list:[{asin:'A'},{asin:'B'}],gross_profit:12};
+  const other={sids:[1],price_list:[{asin:'A',sid:2}],gross_profit:4};
+  for(const r of [both,other]){
+    assert.throws(()=>mergeOrderProfit([r]),/唯一/);
+    assert.equal(extractProductLinks([{...r,msku:'one'}]).size,0);
+  }
+  assert.equal(orderIdentity({sid:20,asin:'XYZ'}).sid,'20');
+  assert.equal(mergeOrderProfit([{sids:'123',asin:'XYZ',gross_profit:1}]).get('123|XYZ').gross_profit,1);
+  const fallback=await fetchByShop([{id:123}],async()=>({list:[{asin:'AAA'}]}));
+  assert.equal(orderIdentity(fallback.list[0]).sid,'123');
+  await assert.rejects(fetchByShop([{id:1}],async()=>({list:[other]})),/其他店铺/);
+});
+test('日表替换前检查每一天、唯一商品和店铺范围，拒绝部分样本覆盖正式数据',()=>{
+  const r={date:'2026-12-10',sid:1,asin:'A',gross_profit:1};
+  const run=(rows,dates=[r.date])=>validateSnapshot({dailyRows:rows,shops:[{id:1}],dates}).ok;
+  assert.equal(run([r]),true);
+  assert.equal(run([r,r]),false);
+  assert.equal(run([{...r,sid:2}]),false);
+  assert.equal(run([r],[r.date,'2026-12-11']),false);
+  for(const opts of [{shopLimit:1,upload:true},{fixtures:true,upload:true},{dryRun:true,patch:true},{patch:true,shopLimit:2}])
+    assert.throws(()=>validateRunMode(opts));
+  assert.doesNotThrow(()=>validateRunMode({upload:true,fixtures:true,dryRun:true}));
+});
+
+test('补丁按精确总数读取，服务器限制每页行数时继续加载，遇到范围漂移中止',async()=>{
+  const date='2026-12-10',currency='USD';
+  const read=(overrides={})=>readPatchDay({baseUrl:'https://example.test',date,currency,
+    request:async(url,opts)=>{
+      const q=new URL(url).searchParams;
+      assert.equal(q.get('order'),'sid.asc,asin.asc');
+      assert.equal(opts.headers.Prefer,'count=exact');
+      const i=+q.get('offset');
+      return Response.json([{sid:1,asin:'A'+i,date,currency,...(i?overrides:{})}],
+        {headers:{'content-range':i+'-'+i+'/'+(i&&overrides.total||3)}});
+    }});
+  assert.equal((await read()).length,3);
+  for(const x of [{total:4},{asin:'A0'},{currency:'CAD'},{date:'2026-11-10'}])await assert.rejects(read(x));
+});
+
+test('重复批次只记一次销售额，缺数和失败批次不混入，保留真实零值',()=>{
+  const run=(day,a,b)=>({at:'2026-12-'+day+'T02:00:00Z',currency:'USD',failedShopCalls:0,
+    report:{ok:true,reconciliations:[{date:'2026-12-10',actualAmount:a,expectedAmount:b}]}});
+  const first=run(11,100,80),last=run(12,130,110.15);
+  const [item]=reviewSales([last,first,last,{...run(14,0,0),failedShopCalls:1},run(13,null,220)],'2026-12-10','2026-12-12');
+  assert.equal(item.history.length,2);
+  assert.equal(item.latest.gap,1985);
+  assert.equal(item.gapChange,-15);
+  assert.equal(item.orderChange,3015);
+  assert.throws(()=>reviewSales([first,run(11,0,80)],'2026-12-10','2026-12-12'),/不同金额/);
 });

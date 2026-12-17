@@ -4,7 +4,7 @@ import type { RadarReport, Finding, Dimension } from '../utils/diagnosticRadar';
 
 const DIMENSION_LABEL: Record<Dimension, { label: string }> = {
     volume: { label: '销量' },
-    asp: { label: '客单价' },
+    asp: { label: '成交均价' },
     margin: { label: '毛利率' },
 };
 
@@ -38,14 +38,15 @@ const MetricCell: React.FC<{ label: string; value: string; tone?: 'good' | 'bad'
  */
 export const AnomalyRadar: React.FC<{
     report: RadarReport;
-    onDrillAsin?: (asin: string) => void;
+    onDrillAsin?: (asin: string,child:boolean) => void;
     /** 诊断区间，如 2026-10-01 ~ 2026-10-31 */
     periodLabel?: string;
     /** 生成时间，不传则用当前时间 */
     generatedAt?: string;
 }> = ({ report, onDrillAsin, periodLabel }) => {
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-    const { core, findings, normalNotes } = report;
+    const {core,findings,normalNotes,mix}=report;
+    const signedUsd=(n:number)=>(n>0?'+':n<0?'−':'')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 
     const status = core.anomalous ? (findings.some(item => item.severity === 'critical') ? 'critical' : 'warning') : 'healthy';
     const statusMeta = status === 'critical'
@@ -143,6 +144,15 @@ export const AnomalyRadar: React.FC<{
                 <div className="px-6 py-5">
                     <SectionTitle index="01" title="诊断路径" />
                     <DiagnosisPath findings={findings} />
+                    {mix.volumeEffect!=null&&<details className="mt-3 text-xs text-slate-600">
+                        <summary className="cursor-pointer">较{mix.basis}毛利变化 · 组合量价与毛利率拆解</summary>
+                        <div className="mt-2 flex flex-wrap gap-4 tabular-nums">
+                            <span>销量 {signedUsd(mix.volumeEffect)}</span>
+                            <span>成交均价 {signedUsd(mix.aspEffect)}</span>
+                            <span>毛利率 {signedUsd(mix.marginEffect)}</span>
+                        </div>
+                        <p className="mt-2">依次替换销量、成交均价和毛利率。组合均价包含商品结构变化，不能与变体量利分解相加。</p>
+                    </details>}
 
                     <div className="mt-6">
                         <SectionTitle index="02" title={`问题清单（${findings.length} 项）`} />
@@ -198,12 +208,12 @@ export const AnomalyRadar: React.FC<{
                                                 </div>
                                                 {onDrillAsin && item.drillAsins && item.drillAsins.length > 0 && (
                                                     <div className="flex flex-wrap items-center gap-1.5">
-                                                        <span className="text-[10px] text-slate-400">嫌疑父体</span>
+                                                        <span className="text-[10px] text-slate-400">{item.dimension==='margin'?'毛利变化':'销售额变化'}</span>
                                                         {item.drillAsins.map(asin => (
                                                             <button
-                                                                key={asin.asin}
+                                                                key={(asin.child?'child':'parent')+asin.asin}
                                                                 type="button"
-                                                                onClick={() => onDrillAsin(asin.asin)}
+                                                                onClick={() => onDrillAsin(asin.asin,asin.child)}
                                                                 title={asin.name}
                                                                 className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 transition hover:border-sky-300 hover:text-sky-700"
                                                             >

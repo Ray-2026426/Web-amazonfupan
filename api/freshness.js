@@ -2,10 +2,11 @@ import { respond, fetchTable } from '../serverless/supabase.js';
 
 export default function handler(req, res) {
   return respond(req, res, async () => {
+    const currency = 'eq.' + (process.env.LINGXING_CURRENCY || 'USD');
     const [latest, first, firstMonth, runs] = await Promise.all([
-      fetchTable('fact_daily', { select: 'date', order: 'date.desc' }, 1),
-      fetchTable('fact_daily', { select: 'date', order: 'date.asc' }, 1),
-      fetchTable('fact_month', { select: 'period', order: 'period.asc' }, 1).catch(() => []),
+      fetchTable('fact_daily', { select: 'date', order: 'date.desc', currency }, 1),
+      fetchTable('fact_daily', { select: 'date', order: 'date.asc', currency }, 1),
+      fetchTable('fact_month', { select: 'period', order: 'period.asc', currency }, 1).catch(() => []),
       fetchTable('sync_runs', { select: 'range_to,status,finished_at,error', order: 'started_at.desc' }, 1),
     ]);
     const last = runs[0];

@@ -21,7 +21,18 @@ export default async function handler(req, res) {
   }
 
   try {
-    const [rows, checks] = await Promise.all([
+    const sid = url.searchParams.get('sid');
+    if (sid != null) {
+      if (days !== 1 || !/^\d{1,20}$/.test(sid)) return res.status(400).json({error:'invalid_scope'});
+      const [audit] = await fetchTable('sales_checks', [
+        ['select','checked_at,differences'], ['date','eq.' + from],
+        ['currency','eq.' + (process.env.LINGXING_CURRENCY || 'USD')],
+      ], 1);
+      if (!audit || audit.checked_at !== url.searchParams.get('batch'))
+        return res.status(409).json({error:'changed_batch',message:'对账批次已更新，请刷新数据质量'});
+      return res.status(200).json({rows:audit.differences?.[sid] ?? []});
+    }
+    const [rows, checks, sales] = await Promise.all([
       fetchTable('v_fact_daily_coverage', [
         ['select', 'date,rows,sales_amount,gross_profit,updated_at'],
         ['date', `gte.${from}`],
@@ -34,11 +45,17 @@ export default async function handler(req, res) {
         ['date', `gte.${from}`],
         ['date', `lte.${to}`],
       ], days + 5).catch(() => []),
+      fetchTable('sales_checks', [
+        ['select', 'date,currency,checked_at,product_amount,order_amount,detail'],
+        ['date', 'gte.' + from], ['date', 'lte.' + to],
+        ['currency', 'eq.' + (process.env.LINGXING_CURRENCY || 'USD')], ['order', 'date.desc'],
+      ], days + 5).catch(() => null),
     ]);
     const diffByDate = new Map(checks.map((item) => [item.date, item.diff_ratio]));
     return res.status(200).json({
       from,
       to,
+      sales,
       days: rows.map((row) => ({ ...row, diff_ratio: diffByDate.get(row.date) ?? null })),
     });
   } catch (error) {

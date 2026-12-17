@@ -45,6 +45,7 @@ export type AnomalyCard = {
 export type AnomalyBoard = {
     compareLabel: CompareKind | null;
     cards: AnomalyCard[];
+    unmatched?:number;
     /** 没有对比期时告诉界面为什么是空的 */
     emptyReason: string | null;
 };
@@ -172,7 +173,7 @@ function judge(current: Totals, base: Totals, compareLabel: CompareKind, floor: 
     const unitsRate = rate(current.units, base.units);
     const currentMargin = marginOf(current.sales, current.profit);
     const baseMargin = marginOf(base.sales, base.profit);
-    const marginDelta = (current.sales > 0 || base.sales > 0) ? currentMargin - baseMargin : null;
+    const marginDelta = (current.sales > 0 && base.sales > 0) ? currentMargin - baseMargin : null;
     const scale = Math.max(current.sales, base.sales);
     if (scale < 80 && Math.abs(profitDelta) < floor) return null;
 
@@ -270,7 +271,9 @@ export function buildAnomalyCards(input: {
 
     const floor = Math.max(40, portfolio * 0.012);
     const cards: AnomalyCard[] = [];
+    let unmatched=0;
     for (const key of new Set([...currentMap.keys(), ...baseMap.keys()])) {
+        if(!currentMap.has(key)||!baseMap.has(key)){unmatched++;continue}
         const current = currentMap.get(key) || blank();
         const base = baseMap.get(key) || blank();
         const judged = judge(current, base, compareLabel, floor);
@@ -294,7 +297,7 @@ export function buildAnomalyCards(input: {
             sales: current.sales,
             salesRate: rate(current.sales, base.sales),
             margin: marginOf(current.sales, current.profit),
-            marginDelta: (current.sales > 0 || base.sales > 0) ? marginOf(current.sales, current.profit) - marginOf(base.sales, base.profit) : null,
+            marginDelta: (current.sales > 0 && base.sales > 0) ? marginOf(current.sales, current.profit) - marginOf(base.sales, base.profit) : null,
             units: current.units,
             unitsRate: rate(current.units, base.units),
         });
@@ -302,5 +305,5 @@ export function buildAnomalyCards(input: {
 
     cards.sort((a, b) => Math.abs(b.profitDelta) - Math.abs(a.profitDelta));
     const limit = input.limit ?? 48;
-    return { compareLabel, cards: cards.slice(0, limit), emptyReason: null };
+    return { compareLabel, unmatched, cards: cards.slice(0, limit), emptyReason: null };
 }

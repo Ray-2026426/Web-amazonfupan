@@ -1,5 +1,6 @@
+import {recordApi} from './utils/timings';
 import type { DataRow, TargetRow } from './types';
-import { alignedRange, calculatePeriodDates, formatDate, getPeriodProgress } from './utils';
+import { alignedRange, calculatePeriodDates, formatDate, getPeriodProgress, hasPeriodCoverage } from './utils';
 
 export const CLOUD_API_URL = (import.meta.env.VITE_CLOUD_API_URL || '').replace(/\/$/, '');
 export const CLOUD_ENABLED = import.meta.env.VITE_CLOUD_SYNC_ENABLED === 'true' || Boolean(CLOUD_API_URL);
@@ -10,6 +11,7 @@ export const saveCloudToken = (token: string) => localStorage.setItem(TOKEN_KEY,
 export const clearCloudToken = () => localStorage.removeItem(TOKEN_KEY);
 
 async function request<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
+  const start = performance.now();
   const response = await fetch(`${CLOUD_API_URL}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal,
@@ -19,7 +21,9 @@ async function request<T>(path: string, token: string, signal?: AbortSignal): Pr
     const body = await response.json().catch(() => ({}));
     throw new Error(body.message || `云端接口错误 ${response.status}`);
   }
-  return response.json() as Promise<T>;
+  const result = await response.json() as T;
+  recordApi(path, performance.now() - start);
+  return result;
 }
 
 export interface CloudFreshness {
@@ -97,6 +101,51 @@ export async function fetchCloudAggregate(
   return request<{ current: CloudAggregate; last: CloudAggregate | null; year: CloudAggregate | null }>(`/api/aggregate?${query.join('&')}`, token, signal);
 }
 
+// 首页给出总数后按固定顺序取后续页，每批最多四个请求。
+async function remainingPages<T>(firstSize: number, total: number, load: (offset: number) => Promise<T[]>) {
+  const rows: T[] = [];
+  if (total === 0) return rows;
+  if (!Number.isSafeInteger(total) || total < firstSize || !firstSize) throw Error('云端分页总数异常');
+  for (let start = firstSize; start < total; start += firstSize * 4) {
+    const pending: Promise<T[]>[] = [];
+    for (let i = 0; i < 4 && start + i * firstSize < total; i++) {
+      const offset = start + i * firstSize;
+      pending.push(load(offset).then(page => {
+        if (page.length !== Math.min(firstSize, total - offset)) throw Error('云端分页有缺失，请刷新重试');
+        return page;
+      }));
+    }
+    for (const page of await Promise.all(pending)) rows.push(...page);
+  }
+  return rows;
+}
+
+async function loadRange(start: Date, end: Date, token: string, signal?: AbortSignal) {
+  type Page = { rows: DataRow[]; parts: number; total: number; granularity: string };
+  const url = `/api/data?from=${formatDate(start)}&to=${formatDate(end)}`;
+  const rows: DataRow[] = [];
+  let parts = 1;
+  for (let part = 0; part < parts; part++) {
+    const load = (offset: number, grain = '') =>
+      request<Page>(`${url}&part=${part}&offset=${offset}&grain=${grain}`, token, signal);
+    const first = await load(0);
+    if (part === 0 && first.parts === undefined && first.total === undefined) return { rows: first.rows };
+    if (part === 0) parts = first.parts;
+    if (!Number.isInteger(parts) || parts < 1 || parts > 3 || first.parts !== parts ||
+        first.total > 60000 || first.rows.length !== Math.min(first.total, 1000)) throw Error('业绩分页异常');
+    const more = await remainingPages(first.rows.length, first.total, async offset => {
+      const page = await load(offset, first.granularity);
+      if (page.parts !== parts || page.total !== first.total || page.granularity !== first.granularity)
+        throw Error('业绩数据更新中，请刷新重试');
+      return page.rows;
+    });
+    rows.push(...first.rows);
+    for (const row of more) rows.push(row);
+  }
+  if (new Set(rows.map(row => row.id)).size !== rows.length) throw Error('业绩分页有重复，请刷新重试');
+  return { rows };
+}
+
 /**
  * 明细三段（当前期 / 上期 / 去年同期）分批返回。
  *
@@ -110,10 +159,11 @@ export async function fetchCloudRows(
   signal?: AbortSignal,
   onPartial?: (rows: DataRow[]) => void,
   freshness?: Promise<CloudFreshness>,
+  onComparisonError?: () => void,
 ): Promise<DataRow[]> {
   const periods = calculatePeriodDates(startDate, endDate);
   const load = ({ start, end }: { start: Date; end: Date }) =>
-    request<{ rows: DataRow[] }>(`/api/data?from=${formatDate(start)}&to=${formatDate(end)}`, token, signal);
+    loadRange(start, end, token, signal);
 
   const seen = new Map<string, DataRow>();
   const push = (rows: DataRow[]) => {
@@ -131,21 +181,15 @@ export async function fetchCloudRows(
   const comparison=async (base:typeof periods.last)=>{
     const aligned=alignedRange(periods.current,base,through);
     if(aligned && aligned.end<base.end && dates?.daily_first && formatDate(aligned.start)>=dates.daily_first){
-      // Short requests keep large day-level responses below the serverless response limit.
-      const details:DataRow[]=[];
-      for(let day=new Date(aligned.start);day<=aligned.end;day.setDate(day.getDate()+1)){
-        const batch=await load({start:day,end:day}).catch(error=>{
-          if(signal?.aborted)throw error;
-          return {rows:[]};
-        });
-        if(!batch.rows.length)return load(base);
-        details.push(...batch.rows);
-      }
-      return {rows:details};
+      const details = await load(aligned);
+      return hasPeriodCoverage(details.rows, aligned.start, aligned.end, dates.latest_date || '', 'day')
+        ? details : load(base);
     }
     return load(base);
   };
   const comparisons = await Promise.allSettled([comparison(periods.last), comparison(periods.year)]);
+  if (signal?.aborted) throw signal.reason;
+  if (comparisons.some(result => result.status === 'rejected')) onComparisonError?.();
   for (const result of comparisons) {
     if (result.status === "fulfilled") push(result.value.rows);
   }
@@ -156,12 +200,22 @@ export async function fetchCloudTargets(startDate: string, endDate: string, toke
   const from = startDate.slice(0, 7);
   const to = endDate.slice(0, 7);
   const rows: TargetRow[] = [];
+  let batch:string|undefined,total:number|undefined,last=-1;
   let offset = 0;
   for (let page = 0; page < 101; page++) {
-    const result = await request<{ active: boolean; rows: TargetRow[]; nextOffset: number | null }>(
+    const result = await request<{ active: boolean; batch:string; total:number; firstRow:number; lastRow:number; rows: TargetRow[]; nextOffset: number | null }>(
       `/api/targets?from=${from}&to=${to}&offset=${offset}`, token, signal,
     );
-    if (!result.active) return { active: false, rows: [] };
+    if (!result.active && !page) return { active: false, rows: [] };
+    if(!page){batch=result.batch;total=result.total}
+    if(!result.active || !batch || batch!==result.batch || !Number.isSafeInteger(total) || total<0 || total!==result.total ||
+      !Array.isArray(result.rows) || result.rows.length!==Math.min(1000,total-offset) ||
+      result.rows.some(r=>!r?.month || r.month<from || r.month>to) ||
+      (result.rows.length && (!Number.isSafeInteger(result.firstRow)||!Number.isSafeInteger(result.lastRow)||
+        result.firstRow<=last || result.lastRow-result.firstRow+1<result.rows.length)) ||
+      result.nextOffset!==(offset+result.rows.length<total?offset+result.rows.length:null))
+        throw new Error('目标表批次已变化或分页不完整，请重试');
+    last=result.lastRow;
     rows.push(...result.rows);
     if (result.nextOffset === null) return { active: true, rows };
     offset = result.nextOffset;
@@ -179,14 +233,37 @@ export async function fetchCloudInventory(token:string, signal?:AbortSignal) {
   const rows = [...first.rows];
   const date = first.date;
   let next = first.nextOffset;
-  while (next!=null) {
-    if (next!==rows.length || next>500000) throw Error('库存分页异常');
-    const page = await load(date,next);
-    if (page.date!==date || page.total!==first.total || !page.rows.length) throw Error('库存快照更新中，请稍后刷新');
-    rows.push(...page.rows);
-    next = page.nextOffset;
+  if (first.total != null && next != null) {
+    const total = first.total;
+    if (total > 500000 || next !== rows.length || next >= total) throw Error('库存分页异常');
+    const more = await remainingPages(rows.length, total, async offset => {
+      const page = await load(date, offset);
+      const end = offset + page.rows.length;
+      if (page.date !== date || page.total !== total || page.nextOffset !== (end < total ? end : null))
+        throw Error('库存快照更新中，请稍后刷新');
+      return page.rows;
+    });
+    for (const row of more) rows.push(row);
+  } else {
+    while (next != null) {
+      if (next !== rows.length || next > 500000) throw Error('库存分页异常');
+      const page = await load(date, next);
+      if (page.date !== date || page.total !== first.total || !page.rows.length || page.nextOffset === undefined)
+        throw Error('库存快照更新中，请稍后刷新');
+      rows.push(...page.rows);
+      next = page.nextOffset;
+    }
   }
   if ((first.total!=null && rows.length!==first.total) ||
       new Set(rows.map(row=>JSON.stringify([row.sid,row.msku,row.item_key]))).size!==rows.length) throw Error('库存分页有重复或缺失');
   return {rows,date};
+}
+
+export async function fetchProductDays(row: DataRow, end: string, signal: AbortSignal) {
+  const from = new Date(Date.parse(end)-27*86400000).toISOString().slice(0,10);
+  const query=new URLSearchParams({from,to:end,sid:String(row.sid),asin:row.child_asin});
+  const result=await request<{rows: DataRow[]}>('/api/data?'+query,getCloudToken(),signal);
+  if(result.rows.some(d=>String(d.sid)!==String(row.sid)||d.child_asin!==row.child_asin||d.country!==row.country||d.currency!==row.currency||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||d.date<from||d.date>end) ||
+    new Set(result.rows.map(d=>d.date)).size!==result.rows.length)throw Error('商品日记录不匹配');
+  return result.rows;
 }

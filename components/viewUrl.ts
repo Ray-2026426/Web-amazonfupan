@@ -18,6 +18,7 @@ const LIST_KEYS: Record<string, keyof FilterState> = {
 };
 
 export type UrlView = {
+    currentOwners: boolean;
     mode: PeriodMode | null;
     from: string;
     to: string;
@@ -43,6 +44,7 @@ export const readViewFromUrl = (): UrlView => {
     const from = start && end && start > end ? end : start || end;
     const to = start && end && start > end ? start : end || start;
     return {
+        currentOwners: query.get('basis')==='current',
         mode: mode === 'day' || mode === 'week' || mode === 'month' ? mode : null,
         from,
         to,
@@ -55,9 +57,10 @@ export const hasViewInUrl = (): boolean => {
     return ['mode', 'from', 'to', ...Object.keys(LIST_KEYS)].some(key => query.has(key));
 };
 
-const toQuery = (mode: PeriodMode, filters: FilterState): string => {
+export const toQuery = (mode: PeriodMode, filters: FilterState, currentOwners=false): string => {
     const query = new URLSearchParams();
     query.set('mode', mode);
+    if(currentOwners)query.set('basis','current');
     if (filters.startDate) query.set('from', filters.startDate);
     if (filters.endDate) query.set('to', filters.endDate);
     for (const [key, field] of Object.entries(LIST_KEYS)) {
@@ -68,8 +71,8 @@ const toQuery = (mode: PeriodMode, filters: FilterState): string => {
 };
 
 /** 同步到地址栏：内容没变就跳过；变了压一条历史，浏览器前进/后退可以回退视图 */
-export const syncViewToUrl = (mode: PeriodMode, filters: FilterState) => {
-    const query = toQuery(mode, filters);
+export const syncViewToUrl = (mode: PeriodMode, filters: FilterState,currentOwners=false) => {
+    const query = toQuery(mode, filters,currentOwners);
     const current = window.location.search.replace(/^\?/, '');
     if (current === query || window.location.protocol === 'file:') return;
     window.history.pushState({ ...window.history.state, dshView: true }, '', `${window.location.pathname}?${query}`);

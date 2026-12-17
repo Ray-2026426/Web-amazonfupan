@@ -197,6 +197,7 @@ const PSEUDO = {
     first: ':first-child',
     last: ':last-child',
     placeholder: '::placeholder',
+    file: '::file-selector-button',
 };
 
 function buildSelector(token, variants) {

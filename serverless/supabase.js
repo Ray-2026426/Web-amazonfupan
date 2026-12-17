@@ -171,7 +171,7 @@ function parseTotal(contentRange) {
   return Number.isFinite(value) ? value : null;
 }
 
-export async function fetchPage(table, params, limit = 1000, offset = 0) {
+export async function fetchPage(table, params, limit = 1000, offset = 0, onTotal) {
   const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
   const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!base || !key) throw new Error('Supabase server credentials are missing');
@@ -179,9 +179,10 @@ export async function fetchPage(table, params, limit = 1000, offset = 0) {
   query.set('limit', String(limit));
   query.set('offset', String(offset));
   const response = await fetch(`${base}/rest/v1/${table}?${query}`, {
-    headers: { apikey: key, ...(key.startsWith('eyJ') ? { Authorization: `Bearer ${key}` } : {}) },
+    headers: { apikey: key, ...(onTotal ? {Prefer: 'count=exact'} : {}), ...(key.startsWith('eyJ') ? { Authorization: `Bearer ${key}` } : {}) },
   });
   if (!response.ok) throw new Error(`Supabase ${table}: HTTP ${response.status}`);
+  onTotal?.(parseTotal(response.headers?.get?.('content-range')));
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new Error(`Supabase ${table}: invalid response`);
   return rows;
@@ -194,11 +195,15 @@ export function asDataRow(row, granularity) {
       ? row.week_start
       : row.date;
   const data = { ...row, granularity, id: `${row.sid}|${row.asin}|${date}`, date, child_asin: row.asin };
+  data.missing_fields = numberFields.filter(key => row[key] == null);
   for (const key of numberFields) data[key] = Number(row[key] ?? 0);
+  if (row.order_quantity == null) delete data.order_quantity;
   const metrics = row.market_metrics || {};
   for (const key of ['ads_missing','stock_missing','sessions_status','page_views','bsr_rank','bsr_category','sub_rank','sub_rank_category','rank_date','sub_rank_date']) {
     if (metrics[key] != null) data[key] = metrics[key];
   }
+  if (row.fba_sellable_qty == null) data.stock_missing = true;
+  if (['ad_orders','ad_sales','ad_spend','clicks','impressions'].some(k => row[k] == null)) data.ads_missing = true;
   delete data.market_metrics;
   if (!data.sessions_status && row.sessions == null) data.sessions_status = 'missing';
   return data;
@@ -233,42 +238,68 @@ export function splitRange(from, to) {
   return parts;
 }
 
+function rangeParts(from, to) {
+  const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
+  if (days === 7 && new Date(from + 'T00:00:00Z').getUTCDay() === 0) {
+    return [{ granularity: 'week', from, to }];
+  }
+  if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthEnd(to)) {
+    return [{ granularity: 'month', from, to }];
+  }
+  return days <= 45 ? [{ granularity: 'day', from, to }] : splitRange(from, to);
+}
+
+async function readPart({ granularity, from, to }, limit, options) {
+  const monthly = granularity === 'month';
+  const weekly = granularity === 'week';
+  const table = monthly ? 'v_fact_month' : weekly ? 'v_fact_week' : 'fact_daily';
+  const field = monthly ? 'period' : weekly ? 'week_start' : 'date';
+  const bounds = weekly ? [[field, 'eq.' + from]] : [
+    [field, 'gte.' + (monthly ? from.slice(0, 7) : from)],
+    [field, 'lte.' + (monthly ? to.slice(0, 7) : to)],
+  ];
+  const rows = await fetchTable(table, [
+    ['select', dataColumns(granularity)], ...bounds,
+    ['currency', 'eq.' + (process.env.LINGXING_CURRENCY || 'USD')],
+    ['order', field + '.asc,sid.asc,asin.asc'],
+  ], limit, options);
+  return rows.map(row => asDataRow(row, granularity));
+}
+
+// 翻页始终沿用原始区间和粒度，避免拆日期后把周/月归档读成残缺日明细。
+export async function rangePage(from, to, part, offset, dailyFallback = false) {
+  const parts = rangeParts(from, to);
+  const segment = parts[part];
+  if (!Number.isSafeInteger(part) || !segment || !Number.isSafeInteger(offset) || offset < 0 || offset > 60000) {
+    throw Object.assign(new Error('invalid page'), { status: 400, publicMessage: '业绩分页参数无效' });
+  }
+  const size = 1000;
+  let total = null;
+  const options = { offset, onTotal: count => { total = count; } };
+  const weekly = segment.granularity === 'week';
+  if (weekly && dailyFallback && offset) segment.granularity = 'day';
+  let rows = await readPart(segment, size, options);
+  if (weekly && !offset && !rows.length) {
+    segment.granularity = 'day';
+    rows = await readPart(segment, size, options);
+  }
+  if (total === null || rows.length !== Math.min(size, total - offset)) {
+    throw Object.assign(new Error('incomplete page'), { status: 503, publicMessage: '业绩数据更新中，请刷新重试' });
+  }
+  if (total > 60000) throw overflowError();
+  return { rows, total, granularity: segment.granularity, parts: parts.length };
+}
+
+// 兼容未指定分页的旧客户端。
 export async function rowsForRange(from, to) {
-  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
-  const isWholeSingleMonth = from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthEnd(to);
-  const currency = process.env.LINGXING_CURRENCY || 'USD';
-  // A full Sun–Sat period must not become a partial daily total at the retention boundary.
-  if(days===7 && new Date(from+'T00:00:00Z').getUTCDay()===0){
-    const weekly=await fetchTable('v_fact_week',[
-      ['select',dataColumns('week')],['week_start','eq.'+from],['currency','eq.'+currency],
-      ['order','week_start.asc,sid.asc,asin.asc'],
-    ],60000,{rejectIfOverflow:true});
-    if(weekly.length)return weekly.map(row=>asDataRow(row,'week'));
+  const rows = [];
+  for (const part of rangeParts(from, to)) {
+    const options = { rejectIfOverflow: true };
+    let batch = await readPart(part, 60000, options);
+    if (part.granularity === 'week' && !batch.length) {
+      batch = await readPart({ ...part, granularity: 'day' }, 60000, options);
+    }
+    rows.push(...batch);
   }
-  const parts = isWholeSingleMonth
-    ? [{ granularity: 'month', from, to }]
-    : days <= 45
-      ? [{ granularity: 'day', from, to }]
-      : splitRange(from, to);
-  const segments = [];
-  for (const part of parts) {
-    const monthly = part.granularity === 'month';
-    const table = monthly ? 'v_fact_month' : 'fact_daily';
-    const field = monthly ? 'period' : 'date';
-    const low = monthly ? part.from.slice(0, 7) : part.from;
-    const high = monthly ? part.to.slice(0, 7) : part.to;
-    // 这里才需要"超限就报错"的语义：日期区间太大时提示用户缩短范围
-    const rows = await fetchTable(
-      table,
-      [
-        ['select', dataColumns(monthly)], [field, `gte.${low}`], [field, `lte.${high}`], ['currency', `eq.${currency}`],
-        ['order', monthly ? 'period.asc,sid.asc,asin.asc' : 'date.asc,sid.asc,asin.asc'],
-      ],
-      60000,
-      { rejectIfOverflow: true }
-    );
-    segments.push(...rows.map((row) => asDataRow(row, part.granularity)));
-  }
-  // 部分月份缺日时不能用整月代替，否则会引入区间外的销量和流量。
-  return segments;
+  return rows;
 }

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { ROOT } from './scan-palette.mjs';
 
 const HUES = 'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'scripts', '.chrome-debug', '.chrome-debug2', '.chrome-debug3', '.tmp-esbuild']);
+const SKIP_DIRS = new Set(['node_modules', '.pnpm-store', '.tmp-telos', '.store', 'reports', 'dist', '.git', 'scripts', '.chrome-debug', '.chrome-debug2', '.chrome-debug3', '.tmp-esbuild']);
 
 const TOKEN_RE = new RegExp(
     `(?<![\\w:.-])((?:[a-z-]+:)*(bg|text)-(${HUES})-(\\d{2,3})(?:\\/\\d{1,3})?)(?![\\w-])`,

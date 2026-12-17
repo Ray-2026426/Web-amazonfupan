@@ -124,3 +124,12 @@ test('没有上期时改用去年同期', () => {
     assert.equal(board.compareLabel, '同比');
     assert.equal(board.cards[0].polarity, 'good');
 });
+
+test('缺失与真实归零分开处理，不把单边记录计为增长或下滑',()=>{
+    const board=buildAnomalyCards({dimension:'parent',currentRows:[row({parent_asin:'新'}),row({sales_amount:0,sales_quantity:0,gross_profit:0})],
+      lastRows:[row({parent_asin:'旧'}),row({})]});
+    assert.equal(board.unmatched,2);
+    assert.ok(board.cards.every(card=>card.focus.parentAsins==='B0PARENT01'));
+    assert.equal(board.cards[0].profitDelta,-400);
+    assert.equal(board.cards[0].marginDelta,null);
+});

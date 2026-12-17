@@ -153,7 +153,7 @@ export const PL_METRICS: MetricRow[] = [
     { key: 'sales_amount', label: '销售额', format: 'money', value: agg => agg.sales_amount, target: t => t.sales_amount, group: '规模' },
     { key: 'gross_profit', label: '毛利额', format: 'money', value: agg => agg.gross_profit, target: t => t.gross_profit, group: '规模' },
     { key: 'gross_margin', label: '毛利率', hint: '毛利额 ÷ 销售额', format: 'percent', value: agg => agg.gross_margin, target: t => (t.sales_amount > 0 ? t.gross_profit / t.sales_amount : 0), group: '规模' },
-    { key: 'asp', label: '客单均价', hint: '销售额 ÷ 销量', format: 'money', value: agg => (agg.sales_quantity > 0 ? agg.sales_amount / agg.sales_quantity : 0), group: '规模' },
+    { key: 'asp', label: '成交均价', hint: '销售额 ÷ 销量', format: 'money', value: agg => (agg.sales_quantity > 0 ? agg.sales_amount / agg.sales_quantity : 0), group: '规模' },
     { key: 'fba_sellable_qty', label: 'FBA 可售', hint: '区间最后一天快照', format: 'number', value: agg => agg.fba_sellable_qty, group: '规模' },
     { key: 'refund_ratio', label: '退款占比', format: 'percent', value: agg => (agg.sales_amount > 0 ? agg.refund_cost / agg.sales_amount : 0), inverse: true, group: '成本结构' },
     { key: 'first_mile_ratio', label: '头程占比', format: 'percent', value: agg => (agg.sales_amount > 0 ? agg.first_mile_cost / agg.sales_amount : 0), inverse: true, group: '成本结构' },

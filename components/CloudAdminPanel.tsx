@@ -37,6 +37,51 @@ const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   { key: 'data', label: '数据下载', icon: <Download className="h-3.5 w-3.5" /> },
 ];
 
+type SalesCheck = {
+  date:string; currency:string; product_amount:number; order_amount:number|null; checked_at:string;
+  detail:{ shops:{sid:string;shop:string;product:number|null;orders:number|null;product_residual?:number;orders_residual?:number}[]; unknown:number; residual:number|null };
+};
+function SalesAudit({checks,token}:{checks: SalesCheck[]|null;token:string}) {
+  type Item={asin:string;product:number|null;orders:number|null};
+  const [detail,setDetail]=useState<{id:string;rows:Item[];message:string}>();
+  const request=React.useRef<AbortController|null>(null);
+  useEffect(()=>{setDetail(undefined);return ()=>request.current?.abort()},[checks,token]);
+  async function inspect(c:SalesCheck,sid:string){
+    request.current?.abort();
+    const id=[c.date,c.checked_at,sid].join('|');
+    if(detail?.id===id){setDetail(undefined);return}
+    const controller=request.current=new AbortController();
+    setDetail({id,rows:[],message:'读取中…'});
+    try{
+      const query=new URLSearchParams({from:c.date,to:c.date,batch:c.checked_at,sid});
+      const response=await fetch('/api/coverage?'+query,{headers:{Authorization:'Bearer '+token},signal:controller.signal});
+      const result=await response.json();
+      if(!response.ok||!Array.isArray(result.rows))throw Error(result.message||'读取失败，请刷新后重试');
+      if(!controller.signal.aborted)setDetail({id,rows:result.rows,message:result.rows.length?'差异与单侧记录':'无可下钻差异'});
+    }catch(error){if(!controller.signal.aborted)setDetail({id,rows:[],message:String(error)})}
+  }
+  const fmt=(v:number|null)=>v==null?'—':Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const diff=(p:number|null,o:number|null)=>p==null||o==null?null:p-o;
+  return <details className="my-3 text-xs">
+    <summary className="cursor-pointer font-semibold">销售额跨表对账 · {checks==null?'读取失败，请核对表结构或权限':checks.length+' 天'}</summary>
+    <p className="my-2">差额按产品表现减订单利润计算。缺记录或多店铺归属暂不分摊，差异原因待核。</p>
+    {checks?.map(c=><details key={c.date} className="py-1">
+      <summary className="cursor-pointer tabular-nums">{c.date} · {c.currency}　产品表现 {fmt(c.product_amount)}　订单利润 {fmt(c.order_amount)}　差额 {fmt(diff(c.product_amount,c.order_amount))}</summary>
+      <p className="my-2">批次 {c.checked_at} · 待核明细 {c.detail.unknown} 条 · 订单利润未分配及尾差 {fmt(c.detail.residual)}</p>
+      <div className="overflow-auto max-h-64"><table className="w-full text-right tabular-nums"><thead><tr><th className="text-left">店铺 / ID</th><th>产品表现</th><th>订单利润</th><th>差额</th></tr></thead>
+        <tbody>{c.detail.shops.map(g=>{
+          const active=detail?.id===[c.date,c.checked_at,g.sid].join('|');
+          return <React.Fragment key={g.sid}>
+            <tr><td className="text-left"><button type="button" disabled={!g.sid} aria-expanded={active} className="underline" onClick={()=>void inspect(c,g.sid)}>{g.shop} / {g.sid||'待核'}</button></td>
+              <td>{fmt(g.product)}</td><td>{fmt(g.orders)}</td><td>{fmt(diff(g.product,g.orders))}</td></tr>
+            {active&&<><tr><td colSpan={4} className="text-left py-2">{detail.message} · 未分到 ASIN 的产品表现 {fmt(g.product_residual)} / 订单利润 {fmt(g.orders_residual)}</td></tr>
+              {detail.rows.map(r=><tr key={r.asin}><td className="text-left pl-4">{r.asin}</td><td>{fmt(r.product)}</td><td>{fmt(r.orders)}</td><td>{fmt(diff(r.product,r.orders))}</td></tr>)}</>}
+          </React.Fragment>
+        })}</tbody>
+      </table></div>
+    </details>)}
+  </details>;
+}
 type CoverageDay = { date: string; rows: number; sales_amount: number; gross_profit: number; updated_at: string; diff_ratio?: number | null };
 type DayStatus = 'ok' | 'empty' | 'missing' | 'anomaly' | 'watch';
 type CalendarCell = { date: string; day: number; status: DayStatus; info?: CoverageDay } | null;
@@ -90,7 +135,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
   const [query, setQuery] = useState('');
   // 数据质量
   const [qualityDays, setQualityDays] = useState<30 | 90 | 400>(90);
-  const [coverage, setCoverage] = useState<{ from: string; to: string; days: CoverageDay[] } | null>(null);
+  const [coverage, setCoverage] = useState<{ from: string; to: string; days: CoverageDay[]; sales:SalesCheck[]|null } | null>(null);
   const [coverageBusy, setCoverageBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -333,7 +378,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
       const response = await fetch(`/api/coverage?from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${token}` } });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || `读取失败：${response.status}`);
-      setCoverage({ from: result.from ?? from, to: result.to ?? to, days: result.days ?? [] });
+      setCoverage({ from: result.from ?? from, to: result.to ?? to, days: result.days ?? [], sales:result.sales??null });
       setSelected(new Set());
     } catch (error) {
       setMessage(String(error instanceof Error ? error.message : error));
@@ -545,7 +590,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
             ))}
             <div className="ml-auto flex items-center gap-2">
               <button className={ghostClass} onClick={() => void load()} disabled={busy}><RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />刷新</button>
-              <button className={ghostClass} onClick={() => { sessionStorage.removeItem(TOKEN_KEY); setToken(''); setData(null); }}>退出</button>
+              <button className={ghostClass} onClick={() => { sessionStorage.removeItem(TOKEN_KEY); setToken(''); setData(null); setCoverage(null); }}>退出</button>
             </div>
           </nav>
 
@@ -674,6 +719,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
                 {coverageBusy && !coverage && <p className="py-10 text-center text-xs text-slate-400">正在读取每日覆盖…</p>}
 
                 {coverage && <div className="mt-4">
+                  <SalesAudit token={token} checks={coverage.sales}/>
                   <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[10px] text-slate-400">
                     {['日', '一', '二', '三', '四', '五', '六'].map(label => <span key={label}>{label}</span>)}
                   </div>

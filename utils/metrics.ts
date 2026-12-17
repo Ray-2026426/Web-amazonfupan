@@ -14,8 +14,8 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   ad_share: { label: '广告占比', definition: '广告花费 ÷ 总销售额。', unit: 'percent', value: ({ current }) => divide(current.ad_spend, current.sales_amount) },
   acos: { label: 'ACoS', definition: '广告花费 ÷ 广告销售额。', unit: 'percent', value: ({ current }) => divide(current.ad_spend, current.ad_sales) },
   refund_rate: { label: '退款成本率', definition: '退款成本 ÷ 总销售额。', unit: 'percent', value: ({ current }) => divide(current.refund_cost, current.sales_amount) },
-  conversion_rate: { label: '会话转化率', definition: '销量 ÷ Sessions。', unit: 'percent', value: ({ current }) => divide(current.sales_quantity, current.sessions) },
-  avg_ticket: { label: '客单价', definition: '销售额 ÷ 销量。', unit: 'money', value: ({ current }) => divide(current.sales_amount, current.sales_quantity) },
+  conversion_rate: { label: '每次访问销量', definition: '销量 ÷ Sessions。', unit: 'percent', value: ({ current }) => divide(current.sales_quantity, current.sessions) },
+  avg_ticket: { label: '成交均价', definition: '销售额 ÷ 销量。', unit: 'money', value: ({ current }) => divide(current.sales_amount, current.sales_quantity) },
   aged_inventory_share: { label: '180 天以上库龄成本占比', definition: '180 天以上 FBA 库存成本 ÷ FBA 总库存成本。', unit: 'percent', value: ({ inventory }) => inventory ? divide(inventory.age_181_270_cost + inventory.age_271_330_cost + inventory.age_331_365_cost + inventory.age_365_plus_cost, inventory.fba_total_cost) : null },
 };
 

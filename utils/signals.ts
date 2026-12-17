@@ -1,3 +1,4 @@
+import type { Journal } from './evidence';
 import type { ProcessDay } from '../types';
 import type { productList } from './workbench';
 
@@ -29,10 +30,15 @@ function sum(days:ProcessDay[]){
     }
     return {orders,sessions,spend,clicks,impressions,adSales,adOrders,visits,ads,hasOrders};
 }
-function windows(days:ProcessDay[],end:string){
-    const width=Math.min(7,Math.floor(days.length/2));
+export function windows(days:ProcessDay[],end:string){
+    let width=Math.min(7,Math.floor(days.length/2));
     if(width<3)return;
     const sorted=days.slice().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+    const short=sorted.slice(-14);
+    if(days.length>=28 && (sum(short.slice(0,7)).sessions<60 || sum(short.slice(7)).sessions<60 || sum(short.slice(0,7)).orders<5)){
+        const longer=sorted.slice(-28);
+        if(longer.every((d,i)=>Date.parse(d.date)===Date.parse(end)-(27-i)*86400000))width=14;
+    }
     const series=sorted.slice(-width*2);
     const last=Date.parse(end);
     if(series[series.length-1].date!==end || Date.parse(series[0].date)!==last-(series.length-1)*86400000 ||
@@ -41,12 +47,18 @@ function windows(days:ProcessDay[],end:string){
     return {a:sum(a),b:sum(b),series,label:range(a[0].date,a[width-1].date)+' → '+range(b[0].date,end)};
 }
 
-export function diagnose(p:Product,dayCount:number,end:string){
+export function diagnose(p:Product,dayCount:number,end:string,profile?:Journal){
+    const stage=profile?.stage;
+    const special=stage==='新品'||stage==='清仓';
     const {row:r,now:n,prev,rank,delta}=p;
     const signals:Signal[]=[];
     const add=(topic:Topic,title:string,level:Signal['level'],evidence:string,next:string,check:string)=>
         signals.push({topic,title,level,evidence,next,check});
-    const trend=p.conflict?undefined:windows(p.days,end);
+    const priorDays=p.previousRows.flatMap(r=>r.sessions_status==='cost_only'?[]:
+        r.processDays||(r.granularity==='day'?[r]:[]));
+    const recent=p.days.length>0&&p.days.length<28&&priorDays.length&&!p.previousRows.some(r=>r.traffic_conflict)
+        ?windows([...priorDays,...p.days],end):undefined;
+    const trend=p.conflict?undefined:recent||windows(p.days,end);
     const ads=!n.noAds && !!n.samples && n.clicks>=0 && n.impressions>=0;
     const visits=!n.incomplete && !!n.samples;
     const acos=ads?ratio(n.spend,n.adSales):null;
@@ -58,25 +70,31 @@ export function diagnose(p:Product,dayCount:number,end:string){
     const refund=ratio(n.refunds,n.revenue);
     const cover=dayCount>0 && n.samples && !r.stockPools?.length && !r.stock_missing && r.fba_sellable_qty>=0 && n.units>0
         ? r.fba_sellable_qty*dayCount/n.units : null;
-    const stars=r.rating>0 && r.rating<=5?r.rating:null;
+    const stars=n.samples && r.rating>0 && r.rating<=5?r.rating:null;
     const ratingStart=trend?.series[0];
     const ratingEnd=trend?.series[trend.series.length-1];
     const dailyStars=ratingStart?.rating && ratingEnd?.rating===stars;
     const priorStars=dailyStars ? ratingStart.rating : p.prior?.rating;
     const change=stars && priorStars && priorStars>0 && priorStars<=5 ? Math.round((stars-priorStars)*100)/100:null;
     const sample=r.review_count>0?' · '+r.review_count+' 条评论':' · 评论量待核';
+    if(!n.rows)add('数据','本期缺记录',3,'上期毛利 '+usd(prev.profit)+' · 本期没有该店铺商品记录','核对数据覆盖、在售状态和店铺映射','核实缺失或真实零销量后重新计算');
+    if(n.rows && !n.samples)add('数据','仅成本',3,'本期仅有费用记录','核对费用所属订单及归属日','费用归属已确认');
     if(p.conflict)add('数据','销量不符',3,'领星与原表销量不一致，保留原表','核对店铺、日期与退款调整后重新导入','销量一致，补数成功匹配');
     if(!visits && n.samples)add('数据','流量待核',3,'缺少 Sessions 或有成交但零流量，暂停订单 CVR','检查业务报告是否延迟，按完整日期重新导入','每个有成交的日期均有流量');
     if(trend && (!trend.a.ads||!trend.b.ads) && trend.series.some(d=>d.ads_missing))
         add('数据','日广告待核',3,'日广告列缺失或有无效值，已暂停广告趋势判断','核对领星广告点击量及归因回补','两段日明细均完整且非负');
     if(!ads && n.spend>0)add('数据','广告字段缺失',3,'花费 '+usd(n.spend)+' · 归因或点击字段不全','核对广告订单、销售额、曝光与点击列','完整导入广告报表后复核');
+    if(n.rows&&dayCount>0&&profile?.budget!=null&&n.spend>profile.budget)
+        add('广告','区间预算超支',1,usd(n.spend)+' / '+usd(profile.budget),'复核归因窗口与预算调整记录','核实超支金额及投入产出');
+    if(n.rows&&dayCount>0&&profile?.minimum!=null&&n.profit<profile.minimum)
+        add('毛利','低于毛利底线',1,usd(n.profit)+' / '+usd(profile.minimum),'核对阶段计划与单件毛利','下一等长区间达到阶段底线');
     if(ads && n.spend>=15 && n.clicks>=15 && !n.adOrders && !n.adSales)
         add('广告','有花费无广告订单',n.spend>=50?1:2,usd(n.spend)+' · '+n.clicks+' 次点击 · 0 广告单',
             '等归因回补后按搜索词排查无单花费，先限低意图词预算','归因回补后再看 7 天，无单词花费低于 $15');
-    else if(acos!=null && n.spend>=20 && acos>=.45)
+    else if(!special && acos!=null && n.spend>=20 && acos>=.45)
         add('广告','ACOS 偏高',acos>=.8&&n.spend>=50?1:2,'ACOS '+pct(acos)+' · 花费 '+usd(n.spend)+' / 广告销售 '+usd(n.adSales),
             '核算可承受 ACOS，分开复核品牌词和泛词的出价','7 天后 ACOS 低于 45%，同时毛利额不下降');
-    if(ads && tacos!=null && n.spend>=30 && tacos>=.25)
+    if(!special && ads && tacos!=null && n.spend>=30 && tacos>=.25)
         add('广告','广告占比偏高',2,'TACOS '+pct(tacos)+' · 花费 '+usd(n.spend)+' / 销售 '+usd(n.revenue),
             '分离拉新与防守预算，查自然成交能否承接','下个等长窗口 TACOS 低于 25%，销售额不下降');
     if(ctr!=null && n.impressions>=5000 && ctr<.002 && n.spend>=10)
@@ -109,9 +127,13 @@ export function diagnose(p:Product,dayCount:number,end:string){
                 if(now<=old*.7 && old-now>=.02)
                     add('转化','订单转化下降',old-now>=.05&&b.sessions>=150?1:2,evidence(pct(old)+' → '+pct(now)+' · 后期 '+b.sessions+' 次访问'),
                         '对照到手价、配送承诺和近期差评，单独验证一项改动','下个等长窗口订单 CVR 恢复至 '+pct(old*.9));
-                if(now>=old*1.3 && now-old>=.02 && b.orders>a.orders && n.profit>0 && cover!=null&&cover>=14)
+                else if(a.orders-b.orders>=20 && old-now>=.015)
+                    add('转化','订单减少待查',2,evidence(a.orders+' → '+b.orders+' 单 · CVR '+pct(old)+' → '+pct(now)),
+                        '先分解访问与转化变化，核对主销变体可售和活动记录','下个等长窗口核对订单量与毛利，不将同期变化视为因果');
+                if(now>=old*1.3 && now-old>=.02 && b.orders>a.orders && n.profit>0 && delta!=null && delta>0 &&
+                    cover!=null && cover>=14 && refund!=null && refund<.12 && !p.currentRows.some(r=>r.missing_fields?.includes('refund_cost')))
                     add('机会','转化改善',3,evidence(pct(old)+' → '+pct(now)+' · '+a.orders+' → '+b.orders+' 单'),
-                        '复核活动、价格和流量结构，记录可复用的变化','下一窗口订单 CVR 仍高于 '+pct(old)+' 且保持盈利');
+                        '先核对活动和价格变更，下一窗口持续改善后再小范围验证','下一窗口订单 CVR 仍高于 '+pct(old)+' 且盈利，覆盖低于 14 天或退款金额占比达到 12% 时暂停扩量');
             }
         }
     } else if(visits && prev.rows && !prev.incomplete && prev.sessions>=100 && n.sessions<=prev.sessions*.7)
@@ -126,27 +148,45 @@ export function diagnose(p:Product,dayCount:number,end:string){
                 '核对是否结束促销、断货或曝光下降，追踪同类目的连续排名','7 天后同类排名回到前 '+Math.ceil((position+move)*1.15)+' 名');
         }
     }
-    if(cover!=null && n.units>=5 && cover<14)
+    if(stage!=='清仓' && cover!=null && n.units>=5 && cover<14)
         add('库存',cover===0?'可售为零':'库存覆盖不足',cover<7?1:2,'可售 '+r.fba_sellable_qty+' 件 · '+dayCount+' 天售 '+n.units+' 件 · 约 '+cover.toFixed(1)+' 天',
             '核对在途到仓日和补货周期，确认供货前暂缓扩量','复核可售量覆盖至少 14 天，并确认在途到仓日');
     if(refund!=null && refund>=.12 && n.refunds>=30)
         add('退款','退款金额占比高',refund>=.25&&n.refunds>=100?1:2,usd(n.refunds)+' / 销售 '+usd(n.revenue)+' · '+pct(refund),
             '按原订单日期核对退款批次，排查高频原因与变体','下个等长窗口退款金额占比低于 12%');
-    if(n.profit<=-20 || (delta!=null&&delta<=-50))
+    if(special && n.rows && n.profit<0 && profile.minimum==null)
+        add('毛利',stage+'投入待核',3,'本期毛利 '+usd(n.profit),'核对阶段投入与剩余预算','确认区间毛利底线后复查');
+    if(!special && n.samples && (n.profit<=-20 || (delta!=null&&delta<=-50)))
         add('毛利',n.profit<0?'亏损':'毛利下降',n.profit<=-100||delta!=null&&delta<=-200?1:2,'毛利 '+usd(n.profit)+(delta!=null?' · 较上期 '+usd(delta):''),
             '拆解销量、单件成本与广告花费，优先核实最大差额','下一完整周期毛利转正且不低于上期');
+    const eligibility=!n.rows?'本期缺记录':!n.samples?'仅成本':p.conflict?'销量不符':!trend?'缺连续日明细':
+        !trend.a.visits||!trend.b.visits||!trend.a.hasOrders||!trend.b.hasOrders?'数据待核':
+        Math.min(trend.a.sessions,trend.b.sessions)<60?'访问样本不足':trend.a.orders<5?'订单基数小':'可比较';
+    const known=profile?.entries?.find(t=>t.kind==='符合预期'&&t.day<=end&&t.expires>=end&&t.note);
+    if(known)for(const signal of signals){
+        if(!['毛利下降','访问减少','订单减少待查','订单转化下降'].includes(signal.title))continue;
+        signal.level=3;
+        signal.evidence+=' · 已标注至 '+known.expires+' '+known.note;
+    }
     signals.sort((a,b)=>a.level-b.level);
     const priority=signals[0]?.level??4;
     const exposure=Math.max(-n.profit,-(delta??0),n.spend,n.revenue*.1);
-    return {...p,signals,priority,exposure,trend,cover,stars,change,acos,tacos,cvr,ctr,cpc,adCvr,refund,ads};
+    return {...p,stage,known,eligibility,signals,priority,exposure,trend,cover,stars,change,acos,tacos,cvr,ctr,cpc,adCvr,refund,ads};
 }
 export type Diagnosis=ReturnType<typeof diagnose>;
-export function queue(products:Product[],dayCount:number,end:string){
-    return products.map(p=>diagnose(p,dayCount,end)).sort((a,b)=>a.priority-b.priority||b.exposure-a.exposure);
+export function queue(products:Product[],dayCount:number,end:string,profile?:(key:string)=>Journal){
+    return products.map(p=>diagnose(p,dayCount,end,profile?.(p.key))).sort((a,b)=>a.priority-b.priority||b.exposure-a.exposure);
 }
 export function matches(p:Diagnosis,filter:string){
     switch(filter){
         case '全部':return true;
+        case '已标注':return !!p.known;
+        case '新品':case '成长':case '成熟':case '清仓':return p.stage===filter;
+        case '单件亏损':return p.now.units>0&&p.now.profit<0;
+        case '库存紧张且放量':return p.cover!=null&&p.cover<14&&p.prev.rows>0&&p.now.units>p.prev.units;
+        case '低样本':return ['访问样本不足','订单基数小'].includes(p.eligibility);
+        case '缺连续日明细':return p.eligibility===filter;
+        case '可比较':return p.eligibility===filter;
         case '优先处理':return p.priority===1;
         case '预警':return p.priority<=2;
         case '盈利中预警':return p.priority<=2&&p.now.profit>0;

@@ -32,7 +32,7 @@ const UTIL_RE = new RegExp(
 
 /** 扫描时跳过的目录 */
 const SKIP_DIRS = new Set([
-    'node_modules', 'dist', '.git', 'scripts', 'tools',
+    'node_modules', '.pnpm-store', '.tmp-telos', '.store', 'reports', 'dist', '.git', 'scripts', 'tools',
     '.chrome-debug', '.chrome-debug2', '.chrome-debug3', '.tmp-esbuild', '.tmp-verify',
     '.lingxing-probe',
 ]);
