@@ -105,7 +105,12 @@ export const AnomalyCardBoard: React.FC<{
     const visible = board.cards.filter(card => polarity === 'all' || card.polarity === polarity);
     const shown = showAll ? visible : visible.slice(0, 12);
 
-    if(!lastRows.length && !yearRows.length)return null;
+    if(!lastRows.length && !yearRows.length)return (
+        <section id="anomaly-cards" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5">
+            <h3 className="text-base font-bold text-slate-900">毛利变化归因</h3>
+            <p className="mt-2 text-sm text-slate-500">当前区间缺少完整的上期或同期对比，暂不生成异常卡片。可以改选已经结束的周期，或到商品分析查看当前商品。</p>
+        </section>
+    );
     return (
         <section id="anomaly-cards" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
             <div className="flex flex-wrap items-end justify-between gap-3">

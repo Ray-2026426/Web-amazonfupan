@@ -98,7 +98,7 @@ function exportGroups(groups:Contribution[],dimension:Dimension,field:Measure,da
 type Props={data:AnalysisData;targets:TargetRow[];products:Diagnosis[];start:string;finish:string;
     version:string;open:(p:Diagnosis)=>void;follow:(p:Diagnosis)=>void;tracked:(p:Diagnosis)=>boolean;compact?:boolean};
 export default function ContributionBoard({data,targets,products,start,finish,version,open,follow,tracked,compact}:Props){
-    const [expanded,setExpanded]=useState(true);
+    const [expanded,setExpanded]=useState(false);
     const evidence=React.useRef<HTMLElement>(null);
     const lastSelection=React.useRef<HTMLButtonElement>(null);
     const choose=(id:string,button:HTMLButtonElement)=>{

@@ -23,7 +23,7 @@ function CopyAsin({asin}:{asin:string}) {
         const timer=setTimeout(()=>setState(undefined),2500);
         return ()=>clearTimeout(timer);
     },[state]);
-    if(!asin||['-','—','Unknown'].includes(asin))return null;
+    if(!asin||['-','—','Unknown','__UNASSIGNED__'].includes(asin))return null;
     if(state==='manual')return <input className="cx-manual" readOnly value={asin} onFocus={e=>e.currentTarget.select()}
         aria-label="请手动复制 ASIN" ref={el=>{el?.focus();el?.select()}}/>;
     const label=state==='done'?'已复制 '+asin:'复制 ASIN '+asin;
@@ -247,7 +247,7 @@ function loadViews():PersonalView[]{
 export default function OperatingDesk({firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
     const version=source+' · USD · '+(corrected?'毛利加回国际运费':'领星原始毛利');
     const reportVersion=version+(data?.basis?' · 按当前归属':' · 按当时归属');
-    const [grouped,setGrouped]=useState(true);
+    const [grouped,setGrouped]=useState(false);
     const [saved,setSaved]=useState(loadViews);
     const [naming,setNaming]=useState(false);
     const [revision,invalidate]=React.useReducer(v=>v+1,0);
@@ -256,7 +256,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
     const [risk,setRisk]=useState(view==='diagnose'?'预警':'全部');
     const [order,setOrder]=useState('优先处理');
     const [page,setPage]=useState(0);
-    const [section,setSection]=useState(view==='diagnose'?'异常卡片':'经营结果');
+    const [section,setSection]=useState(view==='diagnose'?'预警清单':'经营结果');
     const [error,setError]=useState('');
     const [draft,setDraft]=useState<TaskDraft|null>(null);
     const [detailId,setDetailId]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(window.location.hash.slice(1)).get('item')||'');
@@ -350,7 +350,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
             evidence:(data.basis?'按当前归属 · ':'')+(s?s.title+' · '+s.evidence+' | ':'')+snapshot(p),dueDate,acceptance:s?.check||'下个完整等长周期复核毛利与销量'});
     };
     const {conflicts,ranked}=coverage;
-    const isCards=section==='异常卡片';
+    const isCards=section==='预警清单';
     const compareLabels=data.comparison.map(c=>(c.daily?'日均':'')+c.label);
     const columns=['商品 / 负责人','待查项',
                 ...(section==='广告表现'?['广告费','广告销售','ACOS','TACOS','曝光 / 点击','CTR','CPC','广告单 / CVR']:
@@ -388,7 +388,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
         </article>
     })}</div>;
     const board=<ContributionBoard data={data} targets={targets} products={all} start={filters.startDate} finish={filters.endDate}
-        open={setDetail} follow={p=>follow(p,p.signals[0])} tracked={p=>!!tracked(p,p.signals[0])} version={reportVersion}/>;
+        open={setDetail} follow={p=>follow(p,p.signals[0])} tracked={p=>!!tracked(p,p.signals[0])} version={reportVersion} compact={view==='operate'}/>;
     const queues=[['毛利下降',all.filter(p=>p.delta!=null&&p.delta<0).length,'毛利减少'],['库存',portfolio['库存'],'可售天数'],['数据',portfolio['数据'],'广告花费'],['机会',portfolio['机会'],'毛利增加'],['低样本',all.filter(p=>matches(p,'低样本')).length,'广告花费']] as const;
     return <div className="od">
         {data.basis&&<div className="od-alert" role="status">
@@ -436,7 +436,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
             {error&&<p className="od-note" role="status">{error}</p>}
             <div className="od-controls od-filters">
                 <label className="od-search"><Search size={15}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="ASIN、品名、负责人、店铺" aria-label="搜索商品"/></label>
-                <label className="od-field"><SlidersHorizontal size={14}/>筛选<select aria-label="筛选问题" value={risk} onChange={e=>filter(e.target.value)}>{options.map(k=><option key={k}>{k}</option>)}</select></label>
+                <label className="od-field"><SlidersHorizontal size={14}/>更多筛选<select aria-label="筛选问题" value={risk} onChange={e=>filter(e.target.value)}>{options.map(k=><option key={k}>{k}</option>)}</select></label>
                 <label className="od-field">排序<select aria-label="商品排序" value={order} onChange={e=>{setOrder(e.target.value);setPage(0)}}>{['优先处理','毛利减少','毛利增加','销售额','毛利最低','广告花费','ACOS','Sessions','评分最低','可售天数'].map(k=><option key={k}>{k}</option>)}</select></label>
                 {!!saved.length&&<select aria-label="应用个人视图" value="" onChange={e=>{
                     const v=saved.find(x=>x.name===e.target.value);if(!v)return;
@@ -456,7 +456,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
             <button className="od-primary">存到本机</button><small>保留筛选、排序与列组，日期随当前区间</small>
             {saved.map(v=><button key={v.name} type="button" onClick={()=>saveViews(saved.filter(x=>x!==v))}>删除「{v.name}」</button>)}</form>}
             <div className="od-controls od-topics" aria-label="商品问题快捷筛选">{Object.entries(counts).map(([k,v])=><button key={k} aria-pressed={k===risk} onClick={()=>filter(k)}>{k} <strong>{v}</strong></button>)}</div>
-            <div className="od-controls od-switch"><div className="od-controls od-views">{['经营结果','广告表现','流量与排名','供给与库存','体验质量','异常卡片'].map(k=><button key={k} aria-pressed={k===section} onClick={()=>{setSection(k);setPage(0);if(k==='异常卡片'&&risk==='全部')setRisk('预警')}}>{k}</button>)}</div>
+            <div className="od-controls od-switch"><div className="od-controls od-views">{['经营结果','广告表现','流量与排名','供给与库存','体验质量','预警清单'].map(k=><button key={k} aria-pressed={k===section} onClick={()=>{setSection(k);setPage(0);if(k==='预警清单'&&risk==='全部')setRisk('预警')}}>{k}</button>)}</div>
             {pages>1&&<div className="od-pager"><button disabled={!index} onClick={()=>setPage(index-1)}>上一页</button>{index+1} / {pages}<button disabled={index+1>=pages} onClick={()=>setPage(index+1)}>下一页</button></div>}</div>
             {view==='diagnose'&&products.length>0&&<div className="cx-topic">
                 <span>当前商品 <b>{products.length}</b></span>

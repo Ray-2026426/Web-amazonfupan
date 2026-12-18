@@ -5,12 +5,15 @@ export function valueOfAmount(input) {
     return Number.isFinite(amount) ? amount : null;
 }
 
+import { isPlaceholderAsin } from '../../shared/asin.mjs';
+
 // The profit endpoint can return either a single sid or an array of sids.
+// "-" / "—" 是领星的空编号，不能当成真实 ASIN。
 export function orderIdentity(row) {
     const values=v=>[v].flat().filter(v=>v!=null&&String(v).trim()).map(v=>String(v).trim());
     const prices=Array.isArray(row.price_list)?row.price_list:[];
     const ids=new Set([...values(row.sid),...values(row.sids),...prices.flatMap(p=>values(p.sid))]);
-    const asins=new Set([...values(row.asin),...prices.flatMap(p=>values(p.asin))]);
+    const asins=new Set([...values(row.asin),...prices.flatMap(p=>values(p.asin))].filter(v=>!isPlaceholderAsin(v)));
     const sid=ids.size===1?[...ids][0]:null;
     return {sid:sid&&/^\d+$/.test(sid)?sid:null,asin:asins.size===1?[...asins][0]:null,
         shopCount:ids.size,asinCount:asins.size};

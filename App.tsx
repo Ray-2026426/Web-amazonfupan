@@ -46,8 +46,6 @@ const KeywordAnalysisModal = lazyWithRetry(() => import('./components/KeywordAna
 const ChatBot = lazyWithRetry(() => import('./components/ChatBot').then(m => ({default: m.ChatBot})));
 import { AppSettingsButton } from './components/AppSettingsButton';
 const CloudAdminPanel = lazyWithRetry(() => import('./components/CloudAdminPanel').then(m => ({ default: m.CloudAdminPanel })));
-/** 含 recharts，懒加载避免拖大首屏包体 */
-import { BusinessCommandCenter } from './components/BusinessCommandCenter';
 import { AnomalyRadar } from './components/AnomalyRadar';
 import { InventoryDecision } from './components/InventoryDecision';
 import { DiagnoseWorkbench } from './components/DiagnoseWorkbench';
@@ -56,7 +54,6 @@ import { FileSpreadsheet, Database, Info, Menu, X, Sparkles } from 'lucide-react
 import { saveToDB, loadFromDB, replaceImportedData } from './db';
 import { trafficIndex, enrichTraffic, type TrafficPack } from './utils/traffic';
 import { addTask } from './utils/workbench';
-const CombinedSummary = lazyWithRetry(() => import('./components/ContributionBoard').then(m=>({default:m.CombinedSummary})));
 const reportsOnly = import.meta.env.VITE_STANDARD_REPORTS_ONLY === 'true';
 const OperatingDesk = lazyWithRetry(() => import('./components/OperatingDesk'));
 import { generateBusinessIssues } from './utils/businessRules';
@@ -350,6 +347,19 @@ const App: React.FC = () => {
     if (reportsOnly) return;
     try { localStorage.setItem('telos-desk-view', homeView); } catch { /* 忽略 */ }
   }, [homeView]);
+  const [diagnoseTab, setDiagnoseTab] = useState<'cards' | 'waterfall' | 'matrix' | 'stock'>(() => {
+    try {
+      const value = sessionStorage.getItem('amazon-dashboard-diagnose-tab');
+      return value === 'waterfall' || value === 'matrix' || value === 'stock' || value === 'cards' ? value : 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  const openDiagnoseTab = (tab: 'cards' | 'waterfall' | 'matrix' | 'stock') => {
+    setDiagnoseTab(tab);
+    setHomeView('diagnose');
+    try { sessionStorage.setItem('amazon-dashboard-diagnose-tab', tab); } catch { /* 隐私模式忽略 */ }
+  };
   /** 云端管理面板打开时定位到哪个 tab（图片上传浮层点进来时用） */
   const [adminInitialTab, setAdminInitialTab] = useState<'images' | undefined>(undefined);
   /** 图片上传是后台任务：面板关掉也要能看到进度 */
@@ -1190,7 +1200,16 @@ const App: React.FC = () => {
             ) : (
                 <div className="tl-page" data-view={homeView}>
                     <div className="tl-pagehead">
-                        <h1>{reportsOnly?'标准报表':workspaces[homeView].title}</h1>
+                        <div>
+                        <h1>{reportsOnly||homeView==='overview'?'标准报表':workspaces[homeView].title}</h1>
+                        <p className="tl-purpose">{
+                            reportsOnly || homeView==='overview' ? '按表格查看业绩、流量和库存明细。'
+                            : homeView==='manage' ? '先看整体赚没赚钱，再看差在哪些父体和负责人。'
+                            : homeView==='operate' ? '按商品查找问题，并建立跟进。'
+                            : homeView==='diagnose' ? '从异常、毛利变化、指标和库存四个角度看问题。'
+                            : '跟进已经建立的行动，并核对结果。'
+                        }</p>
+                        </div>
                         <div className="tl-stamp">
                             {homeView==='manage'&&effectiveCutoff&&<button className="tl-review-week" onClick={()=>{
                                 const anchor=new Date(effectiveCutoff+'T00:00:00');
@@ -1219,14 +1238,19 @@ const App: React.FC = () => {
                         </div>
                     </div>
                     {(homeView==='overview'||homeView==='diagnose') && <div className="tl-diag-tabs" aria-label="专题选择">
-                        {!reportsOnly&&<button aria-pressed={homeView==='diagnose'} onClick={()=>setHomeView('diagnose')}>专题诊断</button>}
+                        {!reportsOnly&&([
+                            ['cards','异常卡片'],
+                            ['waterfall','毛利瀑布'],
+                            ['matrix','指标矩阵'],
+                            ['stock','库存健康'],
+                        ] as const).map(([id,label])=>(
+                            <button key={id} aria-pressed={homeView==='diagnose'&&diagnoseTab===id} onClick={()=>openDiagnoseTab(id)}>{label}</button>
+                        ))}
                         <button aria-pressed={homeView==='overview'} onClick={()=>setHomeView('overview')}>标准报表</button>
                         <button onClick={()=>handleOpenRefundAnalysis()}>退货分析</button>
                         <button onClick={()=>setReviewModalOpen(true)}>评论分析</button>
                         <button onClick={()=>setKeywordModalOpen(true)}>搜索词</button>
                     </div>}
-                    {!reportsOnly && processedData && homeView==='overview' &&
-                        <Suspense fallback={<LoadingBar/>}><div className="od"><CombinedSummary field="gross_profit" data={processedData} targets={periodTargets} start={filters.startDate} finish={filters.endDate}/></div></Suspense>}
                     {(homeView==='manage'||homeView==='operate'||homeView==='tasks') && (
                         <Suspense fallback={<LoadingBar/>}>
                             {desk}
@@ -1253,15 +1277,18 @@ const App: React.FC = () => {
                     {homeView === 'overview' && <>
                     {processedData && radar && (
                         <section id="issues">
-                            <AnomalyRadar
-                                report={radar}
-                                periodLabel={`${filters.startDate} ~ ${processedData.through?formatDate(processedData.through):filters.endDate}`}
-                                onDrillAsin={(asin,child) => {
-                                    focusEntity(child?'childAsins':'parentAsins', asin);
-                                    setDetailType('PL');
-                                    setDetailModalOpen(true);
-                                }}
-                            />
+                            <details className="tl-report-fold">
+                                <summary>毛利额诊断</summary>
+                                <AnomalyRadar
+                                    report={radar}
+                                    periodLabel={`${filters.startDate} ~ ${processedData.through?formatDate(processedData.through):filters.endDate}`}
+                                    onDrillAsin={(asin,child) => {
+                                        focusEntity(child?'childAsins':'parentAsins', asin);
+                                        setDetailType('PL');
+                                        setDetailModalOpen(true);
+                                    }}
+                                />
+                            </details>
                         </section>
                     )}
 
@@ -1326,7 +1353,7 @@ const App: React.FC = () => {
                             dayCount={processedData.dayCount}
                             through={processedData.through?formatDate(processedData.through):filters.endDate}
                             daily={processedData.grain==='day'}
-                            processBoard={<Suspense fallback={<LoadingBar/>}>{desk}</Suspense>}
+                            tab={diagnoseTab}
                             imageLookup={productImageLookup}
                             onOpenCard={(card) => {
                                 if (card.focus.managers) focusEntity('managers', card.focus.managers);

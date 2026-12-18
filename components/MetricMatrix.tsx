@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Grid3x3 } from 'lucide-react';
 import type { DataRow } from '../types';
+import { isUnlistedAsin } from '../shared/asin.mjs';
 
 type Metric = 'gross_profit' | 'sales_amount';
 
@@ -28,7 +29,7 @@ export const MetricMatrix: React.FC<{
         const byAsin = new Map<string, { name: string; values: Map<string, number>; total: number }>();
         for (const row of rows) {
             const asin = row.child_asin;
-            if (!asin) continue;
+            if (!asin || isUnlistedAsin(asin)) continue;
             dateSet.add(row.date);
             const entry = byAsin.get(asin) || { name: row.product_name || asin, values: new Map<string, number>(), total: 0 };
             const value = Number(row[metric]) || 0;

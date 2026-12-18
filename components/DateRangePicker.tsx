@@ -128,7 +128,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
             >
                 <span className="flex min-w-0 items-center gap-2">
                     <CalendarRange className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                    <span className="truncate font-mono text-xs font-semibold text-slate-100">{triggerText}</span>
+                    <span className="whitespace-nowrap font-mono text-xs font-semibold text-slate-100">{triggerText}</span>
                 </span>
                 <span className="shrink-0 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
                     {modeLabel(periodMode)}

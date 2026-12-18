@@ -51,6 +51,20 @@ export function validateRunMode({patch,dryRun,fixtures,shopLimit,upload}) {
     if(!dryRun&&upload&&(fixtures||shopLimit>0))throw Error('禁止用离线样本或部分店铺覆盖云端日表，请使用 --dry-run');
 }
 
+const TRANSIENT_SHOP_ERROR=/分页不完整|超时|timeout|429|500|504|fetch failed|ECONN/i;
+export async function retryTransient(task,{attempts=3,wait=n=>new Promise(resolve=>setTimeout(resolve,n*2000)),retryIf=message=>TRANSIENT_SHOP_ERROR.test(message)}={}) {
+    let last;
+    for(let attempt=1;attempt<=attempts;attempt++){
+        try{return await task(attempt)}
+        catch(error){
+            last=error;
+            if(attempt===attempts||!retryIf(String(error?.message||error)))throw error;
+            await wait(attempt);
+        }
+    }
+    throw last;
+}
+
 
 // Cost-only runs rewrite a complete business day. A server-side page cap must never
 // be interpreted as the end of the day. Require an exact count and a stable row key.

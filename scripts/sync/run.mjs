@@ -15,7 +15,7 @@
  *   manifest.json       —— 已同步过的日期、最近一次同步状态（给前端显示"数据截至日"）
  *   runs/<ts>.json      —— 每次运行的审计日志（调用次数、校验结果、耗时）
  */
-import {fetchReportPages,readPatchDay,validateRunMode} from './report-pages.mjs';
+import {fetchReportPages,readPatchDay,retryTransient,validateRunMode} from './report-pages.mjs';
 import { fetchByShop, salesCheck, valueOfAmount, orderIdentity } from './sales-checks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +29,7 @@ import {
     isActiveRow,
     mergeOrderProfit,
     num,
+    UNASSIGNED_ASIN,
     toCostOnlyRow,
     toDataRow,
     validateSnapshot,
@@ -127,8 +128,8 @@ async function fetchOrderProfit(date, shops) {
     try {
         const result=await fetchPaged('query_order_profit_list', orderProfitParams(date));
         const ambiguous=result.list.some(row=>{
-            const {sid,asin}=orderIdentity(row);
-            return (!sid||!asin)&&(hasMeaningfulCost(row)||abs(row.shared_fba_international_inbound_fee)>0.005);
+            const identity=orderIdentity(row);
+            return (!identity.sid||identity.asinCount>1)&&(hasMeaningfulCost(row)||abs(row.shared_fba_international_inbound_fee)>0.005);
         });
         if(!ambiguous)return result;
         log(date+' 成本归属不唯一，按店铺重取');
@@ -484,16 +485,19 @@ async function main() {
                 payload = readFixture(date, `pp-${sid}.json`) || { list: [] };
             } else {
                 try {
-                    payload = await fetchPaged('query_product_performance_asin_lists', {
-                        start_date: date,
-                        end_date: date,
-                        date_view_type: 'day',
-                        date_view_order_type: 1,
-                        summary_field: 'asin',
-                        turn_on_summary: 1,
-                        currency_code: CURRENCY,
-                        date_range_type: 0,
-                        sids: sid,
+                    payload = await retryTransient(async (attempt) => {
+                        if (attempt > 1) log(`  ${date} 店铺 ${sid} 第 ${attempt} 次重取`);
+                        return fetchPaged('query_product_performance_asin_lists', {
+                            start_date: date,
+                            end_date: date,
+                            date_view_type: 'day',
+                            date_view_order_type: 1,
+                            summary_field: 'asin',
+                            turn_on_summary: 1,
+                            currency_code: CURRENCY,
+                            date_range_type: 0,
+                            sids: sid,
+                        });
                     });
                 } catch (e) {
                     failedShopCalls += 1;
@@ -553,6 +557,7 @@ async function main() {
             if (!opMeta.has(key)) opMeta.set(key, { product_name: price.local_name || '' });
         }
         let costOnlyAdded = 0;
+        let unassignedAdded = 0;
         for (const [key, cost] of costMap) {
             if (usedKeys.has(key) || !hasMeaningfulCost(cost)) continue;
             const [sid, asin] = key.split('|');
@@ -561,8 +566,10 @@ async function main() {
             if (!shop) continue;
             allRows.push(toCostOnlyRow({ shop, asin, cost, date, meta: opMeta.get(key) }));
             costOnlyAdded += 1;
+            if (asin === UNASSIGNED_ASIN) unassignedAdded += 1;
         }
         if (costOnlyAdded) log(`${date} 补入 ${costOnlyAdded} 行「只有成本、无销量」的 ASIN`);
+        if (unassignedAdded) log(`${date} 其中 ${unassignedAdded} 行是没有真实 ASIN 的店铺级成本，记为未归属成本`);
 
         log(`${date} 完成，累计 ${allRows.length} 行`);
 

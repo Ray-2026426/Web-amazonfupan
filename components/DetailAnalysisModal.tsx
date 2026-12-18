@@ -3,7 +3,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { X, Layers, Check, FileSearch, ExternalLink, Copy, ArrowUp, ArrowDown, Filter, Search as SearchIcon, ListFilter, Calculator, CheckSquare, Square, RefreshCcw, MessageSquare, TrendingUp, Bot, Sparkles, Loader2, Settings, ChevronDown, ChevronUp, ChevronRight } from 'lucide-react';
 import { ProductImageThumb, ImageLightbox } from './ProductImageThumb';
 import { DataRow, AggregatedData, TargetRow, InventoryRow, InventoryAggregated, FilterState, PeriodMode } from '../types';
-import { groupDataByDimension, aggregateData, formatMoney, formatNumber, formatPercent, getAchievementRatio, formatTargetGapPctPoints, groupAllocatedTargetsByDimension, initialAggregated, initialInventoryAggregated, getAmazonProductLink, formatPrice, groupInventoryByDimension, aggregateInventoryData, formatDate, formatMoneyNoDecimals, formatRMB, sumAggregatedData, sumInventoryAggregated, resolveProductImage, normImageKey, periodKeyOf, periodModeName, periodCompareLabel, type ProductImageLookup } from '../utils';
+import { groupDataByDimension, aggregateData, formatMoney, formatNumber, formatPercent, getAchievementRatio, formatTargetGapPctPoints, groupAllocatedTargetsByDimension, initialAggregated, initialInventoryAggregated, getAmazonProductLink, formatPrice, groupInventoryByDimension, aggregateInventoryData, formatDate, formatMoneyNoDecimals, formatInventoryCost, sumAggregatedData, sumInventoryAggregated, resolveProductImage, normImageKey, periodKeyOf, periodModeName, periodCompareLabel, type ProductImageLookup } from '../utils';
 import { TrendChartModal, TrendColumn, TrendChartScope } from './TrendChartModal';
 import { PromptSettingsModal, getActivePromptSettings } from './PromptSettingsModal';
 import { hasConfiguredAiApi, unifiedGenerateContent, AI_API_SETUP_HINT } from './aiUnifiedGenerate';
@@ -1137,15 +1137,15 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
         } else {
              // Inventory
              return [
-                 { title: 'FBA总库存', key: 'fba_total_qty', subKey: 'fba_total_cost', formatter: formatNumber, subFormatter: formatRMB },
-                 { title: '30天内', key: 'age_0_30_qty', subKey: 'age_0_30_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '31-60天', key: 'age_31_60_qty', subKey: 'age_31_60_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '61-90天', key: 'age_61_90_qty', subKey: 'age_61_90_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '91-180天', key: 'age_91_180_qty', subKey: 'age_91_180_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '181-270天', key: 'age_181_270_qty', subKey: 'age_181_270_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '271-330天', key: 'age_271_330_qty', subKey: 'age_271_330_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '331-365天', key: 'age_331_365_qty', subKey: 'age_331_365_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
-                 { title: '365天+', key: 'age_365_plus_qty', subKey: 'age_365_plus_cost', formatter: formatNumber, subFormatter: formatRMB, isPercentBase: true },
+                 { title: 'FBA总库存', key: 'fba_total_qty', subKey: 'fba_total_cost', formatter: formatNumber, subFormatter: formatInventoryCost },
+                 { title: '30天内', key: 'age_0_30_qty', subKey: 'age_0_30_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '31-60天', key: 'age_31_60_qty', subKey: 'age_31_60_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '61-90天', key: 'age_61_90_qty', subKey: 'age_61_90_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '91-180天', key: 'age_91_180_qty', subKey: 'age_91_180_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '181-270天', key: 'age_181_270_qty', subKey: 'age_181_270_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '271-330天', key: 'age_271_330_qty', subKey: 'age_271_330_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '331-365天', key: 'age_331_365_qty', subKey: 'age_331_365_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
+                 { title: '365天+', key: 'age_365_plus_qty', subKey: 'age_365_plus_cost', formatter: formatNumber, subFormatter: formatInventoryCost, isPercentBase: true },
              ];
         }
     }, [type, onOpenCalculator, onOpenRefundAnalysis, onOpenReviewAnalysis, diagnosisSettings.showTagColumn]);

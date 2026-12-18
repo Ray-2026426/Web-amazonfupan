@@ -1,5 +1,5 @@
 import {reviewSales} from './review-sales.mjs';
-import {fetchReportPages,readPatchDay,validateRunMode} from './report-pages.mjs';
+import {fetchReportPages,readPatchDay,retryTransient,validateRunMode} from './report-pages.mjs';
 import {orderIdentity,fetchByShop} from './sales-checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -594,6 +594,19 @@ test('领星短页按实收偏移，空页重试且订单利润保留字符串�
   assert.equal(result.list.length,3);
   assert.deepEqual(offsets,['0','1','1','2']);
 });
+test('店铺分页偶发缺总数时重取，非瞬时错误立即停止',async()=>{
+  let calls=0;
+  const waits=[];
+  const ok=await retryTransient(async()=>{
+    calls+=1;
+    if(calls===1)throw Error('query_product_performance_asin_lists 分页不完整：总行数缺失或无效');
+    return {total:1};
+  },{wait:async n=>{waits.push(n)}});
+  assert.equal(ok.total,1);
+  assert.equal(calls,2);
+  assert.deepEqual(waits,[1]);
+  await assert.rejects(()=>retryTransient(async()=>{throw Error('店铺参数无效')},{wait:async()=>{}}),/店铺参数无效/);
+});
 test('领星分页总数或汇总变化、重复行、空页未补齐均拒绝发布',async()=>{
   const run=pages=>fetchReportPages('query_product_performance_asin_lists',{},{
     call:async()=>pages.shift(),retry:async()=>{}});
@@ -615,12 +628,30 @@ test('成本禁止按首行分摊，逐店限定不能混入别店，单值 sid 
   assert.equal(orderIdentity(fallback.list[0]).sid,'123');
   await assert.rejects(fetchByShop([{id:1}],async()=>({list:[other]})),/其他店铺/);
 });
+test('订单利润里的占位 ASIN 归入未归属成本，真实商品编号不受影响',()=>{
+  assert.equal(orderIdentity({sid:1,asin:'-'}).asin,null);
+  assert.equal(orderIdentity({sid:1,asin:'-'}).asinCount,0);
+  assert.equal(orderIdentity({sids:[1],price_list:[{asin:'B0REALASIN'}],asin:'-'}).asin,'B0REALASIN');
+  const costs=mergeOrderProfit([
+    {sids:[1],asin:'-',gross_profit:-2.27},
+    {sids:[1],asin:'B0REALASIN',gross_profit:10},
+  ]);
+  assert.equal(costs.get('1|__UNASSIGNED__').gross_profit,-2.27);
+  assert.equal(costs.get('1|B0REALASIN').gross_profit,10);
+  const row=toCostOnlyRow({shop:{id:1,name:'店'},asin:'__UNASSIGNED__',cost:costs.get('1|__UNASSIGNED__'),date:'2026-12-17'});
+  assert.equal(row.product_name,'未归属成本');
+  assert.equal(row.sessions_status,'cost_only');
+});
+
 test('日表替换前检查每一天、唯一商品和店铺范围，拒绝部分样本覆盖正式数据',()=>{
   const r={date:'2026-12-10',sid:1,asin:'A',gross_profit:1};
   const run=(rows,dates=[r.date])=>validateSnapshot({dailyRows:rows,shops:[{id:1}],dates}).ok;
   assert.equal(run([r]),true);
   assert.equal(run([r,r]),false);
   assert.equal(run([{...r,sid:2}]),false);
+  assert.equal(run([{...r,asin:'-'}]),false);
+  assert.equal(run([{...r,asin:'__UNASSIGNED__',sessions_status:'cost_only'}]),true);
+  assert.equal(run([{...r,asin:'__UNASSIGNED__'}]),false);
   assert.equal(run([r],[r.date,'2026-12-11']),false);
   for(const opts of [{shopLimit:1,upload:true},{fixtures:true,upload:true},{dryRun:true,patch:true},{patch:true,shopLimit:2}])
     assert.throws(()=>validateRunMode(opts));

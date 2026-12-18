@@ -1,4 +1,6 @@
 .cx-wrap,.cx-evidence,.cx-child-list,.cx-detail{display:grid;gap:var(--tl-gap);min-width:0}
+.cx-summary{overflow-x:auto}
+.cx-summary-row{min-width:920px}
 .cx-split{display:grid;grid-template-columns:minmax(0,2.18fr) minmax(294px,1fr);gap:var(--tl-gap);align-items:start}
 .cx-wrap .od-panel,.cx-detail>*{min-width:0}
 .cx-summary-row{display:grid;grid-template-columns:1.05fr 1.12fr 1fr 1fr .85fr 1fr 1fr 1fr;gap:10px;padding:7px 16px;text-align:right;align-items:center;font-size:13px;border-bottom:1px solid var(--border)}
@@ -69,7 +71,7 @@ html[data-table-font=sm] .cx-table table{font-size:12px}
   .cx-summary-row{padding:7px 12px;gap:6px}
 }
 @container(max-width:790px){
-  .cx-summary-row{grid-template-columns:repeat(4,minmax(0,1fr));text-align:left;padding:12px;gap:8px;font-size:12px}
+  .cx-summary-row{grid-template-columns:repeat(4,minmax(0,1fr));min-width:0;text-align:left;padding:12px;gap:8px;font-size:12px}
   .cx-summary-row [data-key]::before{content:attr(data-key);display:block;color:var(--sub);font-size:11px;font-weight:400}
   .cx-summary-row .cx-label{align-self:start;justify-content:flex-start}
   .cx-summary-row[data-active=true] b{font-size:14px}

@@ -1,4 +1,8 @@
 import type { ActionItem, DataRow, TargetRow, ProcessDay } from '../types';
+const isUnlistedAsin = (value?: string) => {
+    const text = String(value ?? '').trim();
+    return !text || text === '-' || text === '—' || text === '__UNASSIGNED__';
+};
 
 export type Breakdown = 'manager' | 'country' | 'brand' | 'sub_category';
 export type TaskDraft = Pick<ActionItem, 'title' | 'owner' | 'issueId' | 'sourceRuleId' | 'scope' | 'evidence' | 'acceptance' | 'dueDate' | 'productKey' | 'signalTitle' | 'relatedSignals' | 'baseline' | 'safeguard'>;
@@ -63,6 +67,7 @@ export function productKey(r:Pick<DataRow,'country'|'shop_name'|'child_asin'> & 
 export function productList(rows:DataRow[], previous:DataRow[]) {
     const entities = new Map<string, { key:string; row:DataRow; now:Totals; prev:Totals; currentRows:DataRow[]; previousRows:DataRow[]; rank?:DataRow; days:ProcessDay[]; prior?:DataRow; conflict:boolean }>();
     function visit(r:DataRow, current:boolean) {
+        if (isUnlistedAsin(r.child_asin)) return;
         const key=productKey(r);
         let e=entities.get(key);
         if(!e) {

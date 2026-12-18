@@ -42,13 +42,16 @@ test('冻结样例 · 四父九子，实际、环比、目标缺口按分独立�
   assert.equal(rec.loss,-2240);
 });
 test('同一行同时呈现序时达成、环比和同比，管理页与商品页均可在 Node 渲染',()=>{
-  for(const view of ['manage','operate']){
-    const html=render(desk.default,{view,data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
-    const row=html.split('class="cx-summary-row"')[1];
-    assert.match(row,/毛利额.*12,480.*14,000.*序时达成.*89.1%.*序时差额.*1,520.*环比.*1,840.*同比/);
-    assert.match(html,/展开变体/);
-    assert.doesNotMatch(html,/NaN|Infinity|距计划|较上周/);
-  }
+  const manage=render(desk.default,{view:'manage',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
+  const row=manage.split('class="cx-summary-row"')[1];
+  assert.match(row,/毛利额.*12,480.*14,000.*序时达成.*89.1%.*序时差额.*1,520.*环比.*1,840.*同比/);
+  assert.match(manage,/展开证据/);
+  assert.match(manage,/展开变体/);
+  assert.doesNotMatch(manage,/NaN|Infinity|距计划|较上周/);
+  const operate=render(desk.default,{view:'operate',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
+  assert.match(operate,/店铺商品/);
+  assert.doesNotMatch(operate,/class="cx-summary-row"/);
+  assert.doesNotMatch(operate,/NaN|Infinity|距计划|较上周/);
 });
 test('仅上期保留未知、真零独立、归属变动留待核余额',()=>{
   const d=make([row(0),row(12,'X','新归属')],[row(70),row(30,'X','旧归属')]);

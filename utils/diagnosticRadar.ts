@@ -73,7 +73,7 @@ const change = (current: number, base: number): number | null => {
 const ratio = (part: number, total: number) => (total > 0 ? part / total : 0);
 
 /** 诊断的最小颗粒度是「父体」：没有父 ASIN 时退回子 ASIN，避免漏项 */
-const known=(s?:string)=>!!s?.trim()&&!['Unknown','—','-','未知','未分配'].includes(s.trim());
+const known=(s?:string)=>!!s?.trim()&&!['Unknown','—','-','未知','未分配','__UNASSIGNED__'].includes(s.trim());
 const parentOf = (r:DataRow) => known(r.parent_asin)?r.parent_asin:known(r.child_asin)?r.child_asin:'';
 const groupKey=(r:DataRow)=>JSON.stringify([!known(r.parent_asin),parentOf(r)]);
 

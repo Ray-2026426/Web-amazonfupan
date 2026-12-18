@@ -614,6 +614,12 @@ export const formatRMB = (amount: number | undefined): string => {
     return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(amount);
 };
 
+/** 库存成本沿用领星原币，不擅自标成美元或人民币。 */
+export const formatInventoryCost = (amount: number | undefined): string => {
+    if (amount === undefined || amount === null) return '—';
+    return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(amount);
+};
+
 export const formatPrice = (amount: number | undefined, country: string = '美国'): string => {
     return formatMoney(amount, country);
 };

@@ -1,7 +1,7 @@
 
 import React, { useMemo } from 'react';
 import { InventoryAggregated, InventoryRow } from '../types';
-import { inventoryShops, formatNumber, formatPercent, formatRMB } from '../utils';
+import { inventoryShops, formatNumber, formatPercent, formatInventoryCost } from '../utils';
 import { Search, Clock } from 'lucide-react';
 
 interface InventoryTableProps {
@@ -105,6 +105,7 @@ export const InventoryTable: React.FC<InventoryTableProps> = ({ data, inventoryR
             <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-[linear-gradient(135deg,#0f172a_0%,#172554_100%)] px-5 py-4 text-white">
                 <div className="flex flex-wrap items-center gap-3 text-sm font-bold tracking-[0.08em]">
                     <span>FBA 库存与库龄结构</span>
+                    <span className="text-xs font-normal text-slate-200">成本沿用领星原币，不与上方美元业绩直接对比</span>
                     <span className="text-xs font-normal text-slate-200">
                         {new Set(inventoryRows.flatMap(r=>inventoryShops(r.shop_name))).size} 店铺 · {new Set(inventoryRows.map(r=>r.brand).filter(v=>v && v!=='未归属')).size} 品牌 · {inventoryRows.length.toLocaleString()} 行
                         {inventoryRows.some(r=>inventoryShops(r.shop_name).length>1) && ' · 多站共享仓仅计一次'}
@@ -162,7 +163,7 @@ export const InventoryTable: React.FC<InventoryTableProps> = ({ data, inventoryR
                             {columns.map((col, idx) => (
                                 <td key={idx} className={`border-r border-slate-100 px-4 py-4 align-top text-right last:border-0 even:bg-slate-50/35 ${idx === 0 ? 'sticky left-0 z-10 bg-white' : ''}`}>
                                     <div className="font-mono text-lg font-bold tracking-tight text-slate-900">{formatNumber(col.qty)}</div>
-                                    <div className="mb-2 font-mono text-xs text-slate-500">{formatRMB(col.cost)}</div>
+                                    <div className="mb-2 font-mono text-xs text-slate-500">成本 {formatInventoryCost(col.cost)}</div>
                                     {idx > 0 && (
                                         <div className="flex flex-col items-end gap-1">
                                             <div className="flex gap-1 text-[10px] text-slate-500">

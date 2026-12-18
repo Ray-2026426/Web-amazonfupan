@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowDown, Boxes, PackageX, TrendingDown, Wallet } from 
 import type { DataRow, InventoryRow } from '../types';
 import type { ProductImageLookup } from '../utils';
 import { ProductImageThumb } from './ProductImageThumb';
-import { inventoryShops, formatNumber, formatPercent, formatRMB, normImageKey, resolveProductImage } from '../utils';
+import { inventoryShops, formatNumber, formatPercent, formatInventoryCost, normImageKey, resolveProductImage } from '../utils';
 
 type Status = 'pool' | 'unmatched' | 'stockout' | 'restock' | 'healthy' | 'overstock' | 'idle';
 
@@ -176,8 +176,8 @@ export const InventoryDecision: React.FC<{
     const cards = [
         { key: 'stockout' as Status, label: '断货风险', value: `${summary.stockout}`, note: '可售 ≤ 21 天', tone: 'text-rose-600', icon: PackageX },
         { key: 'restock' as Status, label: '需要补货', value: `${summary.restock}`, note: '可售 22~45 天', tone: 'text-amber-600', icon: AlertTriangle },
-        { key: 'overstock' as Status, label: '积压清理', value: formatRMB(summary.overstockValue), note: `${summary.overstock} 个父体可售 > 120 天`, tone: 'text-violet-600', icon: TrendingDown },
-        { key: 'all' as const, label: '占用资金', value: formatRMB(summary.totalCost), note: `无动销 ${summary.idle} 个 · ${formatRMB(summary.idleValue)}`, tone: 'text-slate-900', icon: Wallet },
+        { key: 'overstock' as Status, label: '积压清理', value: formatInventoryCost(summary.overstockValue), note: `${summary.overstock} 个父体可售 > 120 天 · 领星原币`, tone: 'text-violet-600', icon: TrendingDown },
+        { key: 'all' as const, label: '占用资金', value: formatInventoryCost(summary.totalCost), note: `无动销 ${summary.idle} 个 · ${formatInventoryCost(summary.idleValue)} · 领星原币`, tone: 'text-slate-900', icon: Wallet },
     ];
 
     return (
@@ -294,7 +294,7 @@ export const InventoryDecision: React.FC<{
                                     <td className="max-w-[100px] truncate px-3 py-2 text-slate-600" title={item.brand}>{item.brand}</td>
                                     <td className="px-3 py-2 text-slate-600">{item.manager}</td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">{formatNumber(item.qty)}</td>
-                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{formatRMB(item.cost)}</td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{formatInventoryCost(item.cost)}</td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">{item.status==='pool'||item.status==='unmatched'?'—':item.dailySales.toFixed(1)}</td>
                                     <td className={`px-3 py-2 text-right font-mono tabular-nums font-semibold ${
                                         item.daysOfSupply !== null && item.daysOfSupply <= 21 ? 'text-rose-600'

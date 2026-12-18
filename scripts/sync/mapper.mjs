@@ -1,4 +1,7 @@
 import {orderIdentity} from './sales-checks.mjs';
+import { UNASSIGNED_ASIN, isPlaceholderAsin } from '../../shared/asin.mjs';
+
+export { UNASSIGNED_ASIN, isPlaceholderAsin };
 /**
  * 领星 API 返回 → 本系统 DataRow 的纯转换层
  *
@@ -285,7 +288,7 @@ export function toCostOnlyRow({ shop, asin, cost, date, meta }) {
         sub_category: '',
         parent_asin: '',
         child_asin: asin,
-        product_name: meta?.product_name || '',
+        product_name: meta?.product_name || (asin === UNASSIGNED_ASIN ? '未归属成本' : ''),
 
         sales_quantity: 0,
         order_quantity: 0,
@@ -355,11 +358,19 @@ export function extractProductLinks(opRows) {
 export function mergeOrderProfit(opRows, { firstMileField = 'logistics_costs' } = {}) {
     const map = new Map();
     for (const r of opRows || []) {
-        const {sid,asin}=orderIdentity(r);
-        if (!asin || !sid) {
-            if(hasMeaningfulCost(r) || abs(r.shared_fba_international_inbound_fee)>0.005)
+        const identity=orderIdentity(r);
+        const sid=identity.sid;
+        let asin=identity.asin;
+        const meaningful=hasMeaningfulCost(r) || abs(r.shared_fba_international_inbound_fee)>0.005;
+        if (!sid || identity.asinCount>1) {
+            if(meaningful)
                 throw Error('订单利润成本缺少唯一店铺或 ASIN，停止归并，保留原数据');
             continue;
+        }
+        // 店铺已确定、但没有真实 ASIN 的成本，记到该店的未归属桶，避免整日同步被占位编号拦住。
+        if (!asin) {
+            if (!meaningful) continue;
+            asin = UNASSIGNED_ASIN;
         }
         const key = `${sid}|${asin}`;
         const cur = map.get(key) || { ...EMPTY_COST };
@@ -501,8 +512,13 @@ export function validateSnapshot({ dailyRows, rawPPRows, shops, dates, currency,
     const shopsInScope=new Set((shops||[]).map(shop=>String(shop.id)));
     for(const r of dailyRows){
         const id=JSON.stringify([r.date,String(r.sid),r.asin]);
-        if(!expectedDays.has(r.date)||!shopsInScope.has(String(r.sid))||!r.asin||r.asin==='-'){
-            errors.push('业绩记录缺少日期、有效店铺或 ASIN，或记录超出取数范围');
+        const asin=String(r.asin||'').trim();
+        if(!expectedDays.has(r.date)||!shopsInScope.has(String(r.sid))||!asin||isPlaceholderAsin(asin)){
+            errors.push(`业绩记录缺少日期、有效店铺或 ASIN，或记录超出取数范围：${r.date||'无日期'} / 店铺 ${r.sid||'无'} / ASIN ${asin||'空'}`);
+            break;
+        }
+        if(asin===UNASSIGNED_ASIN && r.sessions_status!=='cost_only'){
+            errors.push(`未归属成本只能作为无销量成本行入库：${r.date} / 店铺 ${r.sid}`);
             break;
         }
         if(identities.has(id)){

@@ -1,7 +1,7 @@
 import type {DataRow} from '../types';
 import {productKey} from './workbench';
 
-const known=(s?:string)=>!!s?.trim()&&!['Unknown','未知','—','-','未分配'].includes(s.trim());
+const known=(s?:string)=>!!s?.trim()&&!['Unknown','未知','—','-','未分配','__UNASSIGNED__'].includes(s.trim());
 
 /** Use only an unambiguous assignment observed during the current reporting period.
  * The historical fact and original target are never mutated. */

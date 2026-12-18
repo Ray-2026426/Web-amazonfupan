@@ -1,4 +1,8 @@
 import type { DataRow } from '../types';
+const isUnlistedAsin = (value?: string) => {
+    const text = String(value ?? '').trim();
+    return !text || text === '-' || text === '—' || text === '__UNASSIGNED__';
+};
 
 /**
  * 诊断异常卡。
@@ -256,6 +260,7 @@ export function buildAnomalyCards(input: {
     const baseMap = new Map<string, Totals>();
     let portfolio = 0;
     for (const row of input.currentRows) {
+        if (isUnlistedAsin(row.child_asin)) continue;
         const key = keyOf(input.dimension, row);
         const bucket = currentMap.get(key) || blank();
         absorb(bucket, row);
@@ -263,6 +268,7 @@ export function buildAnomalyCards(input: {
         portfolio += Math.abs(safe(row.gross_profit));
     }
     for (const row of baseline) {
+        if (isUnlistedAsin(row.child_asin)) continue;
         const key = keyOf(input.dimension, row);
         const bucket = baseMap.get(key) || blank();
         absorb(bucket, row);

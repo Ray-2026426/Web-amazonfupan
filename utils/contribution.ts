@@ -17,7 +17,7 @@ export type AnalysisData = {
 export type Measure = 'gross_profit'|'sales_amount'|'sales_quantity'|'ad_spend';
 export const measures = {gross_profit:'毛利额',sales_amount:'销售额',sales_quantity:'销量',ad_spend:'广告费'} as const;
 type Entity = Pick<DataRow,'shop_name'|'country'|'child_asin'|'parent_asin'|'manager'|'brand'|'sub_category'>;
-const clean = (s:string) => !s || ['Unknown','—','-','未知','未分配'].includes(s.trim()) ? '' : s.trim();
+const clean = (s:string) => !s || ['Unknown','—','-','未知','未分配','__UNASSIGNED__'].includes(s.trim()) ? '' : s.trim();
 export function identity(r:Entity, dimension:Dimension) {
   const v=clean(r[dimension]);
   if(dimension==='child_asin') return productKey(r);
