@@ -170,7 +170,7 @@ export function profitDrivers(now:DataRow[], previous:DataRow[]) {
 }
 
 // Preserve each variant's own baseline when the sales mix changes.
-export function groupProfitDrivers(group:Contribution,daily:boolean) {
+export function groupProfitDrivers(group:Pick<Contribution,'current'|'previous'> & {prior:{delta:number}|null},daily:boolean) {
   if(daily || !group.prior)return null;
   const pairs=new Map<string,{now:DataRow[];before:DataRow[]}>();
   const add=(r:DataRow,side:'now'|'before')=>{

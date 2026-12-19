@@ -1,10 +1,11 @@
 import {toQuery} from './viewUrl';
+import {atParent} from '../utils/workbenchScope';
 import {productFacts} from '../utils/productFacts';
 import {afterPaint} from '../utils/timings';
 import { matches, queue, ratio, topics, type Diagnosis, type Signal } from '../utils/signals';
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { Copy, Check, ArrowRight, CheckCircle2, ClipboardList, Upload, Download, Search, Package, ChevronRight, X, SlidersHorizontal } from 'lucide-react';
-import type { ActionItem, BusinessIssue, DataRow, FilterState, TargetRow } from '../types';
+import type { ActionItem, DataRow, FilterState, TargetRow } from '../types';
 import { resolveProductImage, amazonImageUrl, type ProductImageLookup, formatDate } from '../utils';
 import { activeIssues, phase, productList, trafficReady, type TaskDraft } from '../utils/workbench';
 import './operating-desk.css';
@@ -51,7 +52,7 @@ type DeskProps = {
     view:'manage'|'operate'|'tasks'|'diagnose';
     data?:AnalysisData;
     corrected:boolean;source:string;inventory:InventoryRow[];reviews:ReviewRow[];refunds:RefundRow[];terms:SearchTermRow[];
-    targets:TargetRow[]; filters:FilterState; issues:BusinessIssue[]; actions:ActionItem[];
+    targets:TargetRow[]; filters:FilterState; scope?:import('./WorkbenchScope').WorkbenchScopeState; actions:ActionItem[];
     restoreScope:(scope:Partial<FilterState>)=>void;
     drill:(scope:Partial<FilterState>,detail?:boolean)=>void;
     create:(draft:TaskDraft)=>void;
@@ -246,7 +247,7 @@ function loadViews():PersonalView[]{
     }catch{}
     return [];
 }
-export default function OperatingDesk({historySource,firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
+export default function OperatingDesk({historySource,firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,actions,scope,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
     const version=source+' · USD · '+(corrected?'毛利加回国际运费':'领星原始毛利');
     const reportVersion=version+(data?.basis?' · 按当前归属':' · 按当时归属');
     const cockpitControls=useCockpitControls();
@@ -286,13 +287,14 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
     const facts=useMemo(()=>['供给与库存','体验质量'].includes(section)
         ?productFacts({inventory,refunds,reviews},filters.startDate,end,data?.stockDate):null,
         [section,inventory,refunds,reviews,filters.startDate,end,data?.stockDate]);
+    const needProducts=view!=='manage'||!!detailId||atParent(filters);
     const all=useMemo(()=>{
-        if(!data)return [];
+        if(!data||!needProducts)return [];
         let store=false;
         try{store=typeof window!=='undefined'&&!!window.localStorage}catch{}
         return queue(productList(data.currentRows,data.comparable),data.dayCount,end,
           store?key=>periodJournal(readJournal(key),filters.startDate,end,version):undefined);
-    },[data,end,revision,version,filters.startDate]);
+    },[data,end,revision,version,filters.startDate,needProducts]);
     const metrics=useMemo(()=>new Map(data&&(view==='diagnose'||view==='operate'&&!grouped||detailId)?
         breakdown(data,targets,'child_asin','gross_profit',filters.startDate,end).map(g=>[g.id,g]):[]),
         [data,targets,filters.startDate,end,view,grouped,!!detailId]);
@@ -332,13 +334,7 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
     if(!data) return null;
 
     const today=new Date();
-    const overdue=actions.filter(a=>phase(a,formatDate(today))==='已逾期').length;
     const dueDate=formatDate(new Date(today.getFullYear(),today.getMonth(),today.getDate()+3));
-    const open=(id:string,title:string,owner:string,scope:string,evidence:string,rule:string)=>{
-        const key=JSON.stringify([id,period,Object.entries(filters).filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>[k,[...v].sort()]).sort()]);
-        if(trackedMap.has(key)){showTasks(key);return;}
-        setDraft({issueId:key,sourceRuleId:rule,title,owner:owner==='Unknown'?'':owner,scope:period+' · '+scope,evidence,dueDate,acceptance:''});
-    };
     const follow=(p:Diagnosis,s?:Signal)=>{
         setDetail(null);
         if(tracked(p,s)){showTasks(tracked(p,s).issueId);return;}
@@ -369,9 +365,6 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
         setRisk(k);setPage(0);
         if(!isCards||table)setSection((k==='广告'||k==='全部无广告订单花费')?'广告表现':['流量','转化','排名'].includes(k)?'流量与排名':k==='库存'?'供给与库存':['评分','退款'].includes(k)?'体验质量':'经营结果');
     };
-    const go=(k:string,scope:Partial<FilterState>={})=>{
-        setGrouped(false);setQuery('');setOrder('优先处理');filter(k,true);drill(scope);
-    };
     const cards=(items:Diagnosis[],active:string)=><div className="od-cards">{items.map(p=>{
         const s=signalFor(p,active);
         const {row:r,now:n}=p;
@@ -392,29 +385,13 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
     })}</div>;
     const boardProps={data,targets,products:all,open:setDetail,follow:(p:Diagnosis)=>follow(p,p.signals[0]),
         tracked:(p:Diagnosis)=>!!tracked(p,p.signals[0]),version:reportVersion};
-    const queues=[['毛利下降',all.filter(p=>p.delta!=null&&p.delta<0).length,'毛利减少'],['库存',portfolio['库存'],'可售天数'],['数据',portfolio['数据'],'广告花费'],['机会',portfolio['机会'],'毛利增加'],['低样本',all.filter(p=>matches(p,'低样本')).length,'广告花费']] as const;
     return <div className="od">
         {data.basis&&<div className="od-alert" role="status">
             <b>按当前归属</b><span>对比期调整 {data.basis.changed} 个店铺商品 · {data.basis.ambiguous} 个归属不全或有冲突 · {data.basis.unmatched} 个缺本期映射。无法确认的字段保留原值。</span></div>}
         {detailId&&!detail&&<div className="od-alert" role="status">当前范围没有该商品的诊断记录，请核对日期和店铺。<button onClick={()=>setDetail(null)}>关闭</button></div>}
         {view==='manage'?<>
-            <ManagementCockpit {...boardProps} controls={cockpitControls} filters={filters} corrected={corrected} source={historySource}/>
-            <h3>全部筛选结果 · 预警与行动</h3>
-            <div className="cx-queues od-panel">
-                {queues.map(([name,count,sort])=><button key={name} onClick={()=>{go(name);setOrder(sort)}}>{name}<strong>{count}</strong><ChevronRight size={14}/></button>)}
-                <button onClick={()=>showTasks()}>已逾期 <strong>{overdue}</strong><ChevronRight size={14}/></button>
-            </div>
-            {issues.filter(i=>i.severity!=='info').slice(0,3).map(i=><div className="od-alert" key={i.id}>
-                <strong>{i.title}</strong><span>{i.evidence}</span><button className="od-link" onClick={()=>open(i.id,i.recommendation,filters.managers.join('、'),i.title,i.evidence,i.ruleId)}>跟进行动 →</button>
-            </div>)}
-            <details className="od-panel cx-top"><summary>本期毛利减少前五 · 含未触发预警的商品</summary>
-                {all.filter(p=>p.delta<0).sort((a,b)=>a.delta-b.delta).slice(0,5).map(p=>
-                    <button key={p.key} onClick={()=>setDetail(p)}><span>{p.row.child_asin} · {p.row.shop_name}<small>{p.row.manager} · {p.row.product_name}</small></span>
-                    <span>{p.signals[0]?.title||'未触发规则'}<small>转化{p.eligibility}</small></span>
-                    <b className="od-bad">{amount(p.delta,'gross_profit',true)}</b></button>)}
-                {!all.some(p=>p.delta<0)&&<small>没有可比的下降记录</small>}
-            </details>
-            <div className="od-panel">{rules}</div>
+            <ManagementCockpit data={data} targets={targets} controls={cockpitControls} scope={scope} inventory={inventory}
+                products={all} open={setDetail} imageLookup={imageLookup} filters={filters} corrected={corrected} source={historySource}/>
         </>:<>
             {view==='operate'&&<div className="od-between"><div className="od-controls od-dims">
                 <button aria-pressed={grouped} onClick={()=>setGrouped(true)}>按父体分析</button>

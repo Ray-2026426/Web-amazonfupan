@@ -38,6 +38,11 @@ function add(t: Totals, r: DataRow) {
     t.noViews ||= r.page_views == null;
     t.views += r.page_views || 0;
 }
+export function operatingTotals(rows:DataRow[]){
+    const totals=bucket();
+    for(const row of rows)add(totals,row);
+    return totals;
+}
 export const trafficReady = (t:Totals) => !!t.samples && !t.incomplete;
 export const orderCvr = (t:Totals) => trafficReady(t) && !t.noOrders && t.sessions > 0 ? t.orders / t.sessions : null;
 export function management(rows: DataRow[], previous: DataRow[], targets: TargetRow[], by: Breakdown,

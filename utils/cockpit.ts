@@ -1,6 +1,6 @@
 import type {DataRow, TargetRow, PeriodMode} from '../types';
 import {formatDate, type ScopedRow} from '../utils';
-import {identity, comparisonAt, sumRows, targetValue, planConflicts, measures,
+import {breakdown, identity, comparisonAt, sumRows, targetValue, planConflicts, measures,
     type AnalysisData, type Measure} from './contribution';
 
 export const indicators = {
@@ -11,7 +11,7 @@ export const keys = Object.keys(indicators) as Indicator[];
 export const lenses = {
     overall:'整体', brand:'品牌', manager:'负责人', categorySite:'二级类目 × 站点', siteParent:'站点 × 父体'
 };
-export type Lens = keyof typeof lenses;
+export type Lens = keyof typeof lenses|'variant';
 const axes = {
     overall:['country'], brand:['brand'], manager:['manager'],
     categorySite:['sub_category','country'], siteParent:['country','parent_asin']
@@ -44,8 +44,8 @@ type Bucket = {
 const bucket = (parts:string[],count:number):Bucket=>({
     id:JSON.stringify(parts),parts,name:parts.join(' · '),current:[],bases:Array.from({length:count},()=>[]),targets:[]
 });
-const partsFor = (row:TrendRow|TargetRow,lens:Lens)=>axes[lens].map(by=>identity(row,by));
-export const inGroup = (row:TrendRow,lens:Lens,id:string)=>!id||JSON.stringify(partsFor(row,lens))===id;
+const partsFor = (row:TrendRow|TargetRow,lens:keyof typeof lenses)=>axes[lens].map(by=>identity(row,by));
+export const inGroup = (row:TrendRow,lens:keyof typeof lenses,id:string)=>!id||JSON.stringify(partsFor(row,lens))===id;
 
 function summarize(group:Bucket,data:AnalysisData,start:string,finish:string) {
     const end=data.through?formatDate(data.through):'';
@@ -69,18 +69,26 @@ function summarize(group:Bucket,data:AnalysisData,start:string,finish:string) {
 }
 export type Group = ReturnType<typeof summarize>;
 export function cockpit(data:AnalysisData,targets:TargetRow[],start:string,finish:string,lens:Lens) {
+    const all={...bucket([],data.comparison.length),current:data.currentRows,bases:data.comparison.map(c=>c.rows),targets};
+    const total=summarize(all,data,start,finish);
+    if(lens==='variant'){
+        const children=breakdown(data,targets,'child_asin','sales_amount',start,finish);
+        return {total,groups:children.map(g=>summarize({
+            id:g.id,name:g.name,parts:[g.name],current:g.current,bases:[g.previous,g.annual],targets:g.plans
+        },data,start,finish))};
+    }
+    const dimension=lens;
     const groups=new Map<string,Bucket>();
     function collect(r:DataRow|TargetRow){
-        const parts=partsFor(r,lens), id=JSON.stringify(parts);
+        const parts=partsFor(r,dimension), id=JSON.stringify(parts);
         if (!groups.has(id)) groups.set(id,bucket(parts,data.comparison.length));
         return groups.get(id)!;
     }
     for(const row of data.currentRows) collect(row).current.push(row);
     data.comparison.forEach((c,i)=>{for(const r of c.rows) collect(r).bases[i].push(r)});
     for(const t of targets) collect(t).targets.push(t);
-    const all={...bucket([],data.comparison.length),current:data.currentRows,bases:data.comparison.map(c=>c.rows),targets};
     return {
-        total:summarize(all,data,start,finish),
+        total,
         groups:[...groups.values()].map(g=>summarize(g,data,start,finish)),
     };
 }

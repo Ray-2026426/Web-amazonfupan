@@ -810,6 +810,9 @@ export const parseInventoryData = async (file: File): Promise<ParsedDataResult<I
         });
         if (newRow.country === 'Unknown' && newRow.shop_name && newRow.shop_name !== 'Unknown') { newRow.country = inferCountryFromShop(newRow.shop_name); }
         if (newRow.country === 'Unknown' && newRow.warehouse) { const w = newRow.warehouse.toLowerCase(); if (w.includes('gb') || w.includes('uk')) newRow.country = '英国'; else if (w.includes('us')) newRow.country = '美国'; else if (w.includes('de')) newRow.country = '德国'; else if (w.includes('fr')) newRow.country = '法国'; else if (w.includes('it')) newRow.country = '意大利'; else if (w.includes('es')) newRow.country = '西班牙'; }
+        newRow.missing_fields=['fba_total_qty','fba_sellable_qty','fba_inbound_shipped_qty','fba_inbound_receiving_qty','fba_unsellable_qty']
+            .filter(k=>!debug.mappedColumns[k] || !String(row[debug.mappedColumns[k]]??'').trim());
+        if (!Object.keys(debug.mappedColumns).some(k=>k.startsWith('age_')&&k.endsWith('_qty'))) newRow.missing_fields.push('age');
         return newRow as InventoryRow;
     });
     debug.validRows = validRows.length;

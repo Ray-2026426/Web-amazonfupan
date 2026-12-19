@@ -5,7 +5,7 @@ import z from 'node:zlib';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import assert from 'node:assert/strict';
-const {cockpit,assignment,audit,traffic,desk,detail,contribution:c,workbench:w,signals:s,utils:u}=await loadReview();
+const {scope,stock,cockpit,assignment,audit,traffic,desk,detail,contribution:c,workbench:w,signals:s,utils:u}=await loadReview();
 // Frozen local acceptance set. Only the script is tracked, never the source or review rows.
 const root=process.argv.slice(2).find(arg=>!arg.startsWith('--'))||process.cwd();
 const table=k=>JSON.parse(z.gunzipSync(fs.readFileSync(path.join(root,'.tmp-telos',k+'.gz'))));
@@ -84,6 +84,31 @@ for(const lens of Object.keys(cockpit.lenses)){
     }
   }
 }
+const base=scope.resetScope({startDate:start,endDate:end});
+const scopedStock=u.assignInventory(table('inventory'),now);
+assert.equal(stock.inventoryScope(scopedStock,now,base).length,scopedStock.length);
+const weeklyStock=u.applyStockSnapshot(now,scopedStock);
+const health=stock.stockHealth(weeklyStock,7);
+assert.equal(health.qty,u.aggregateData(weeklyStock).fba_sellable_qty);
+let drillChecks=0;
+for(const lens of Object.keys(cockpit.lenses)){
+  const {groups}=cockpit.cockpit(data,targets,start,end,lens);
+  for(const g of groups.filter(g=>g.current.length)){
+    const f=scope.descend(base,lens,g.parts).after;
+    const match=scope.scopeMatcher(f);
+    assert.deepEqual(now.filter(match),g.current);
+    assert.deepEqual(prev.filter(match),g.bases[0]);
+    assert.deepEqual(targets.filter(match),g.targets);
+    if(lens==='siteParent'){
+      const current=weeklyStock.filter(match);
+      const inventory=stock.inventoryScope(scopedStock,current,f);
+      const fromScoped=stock.stockHealth(u.applyStockSnapshot(g.current,inventory),7);
+      assert.equal(fromScoped.qty,stock.stockHealth(current,7).qty);
+    }
+    drillChecks++;
+  }
+}
+console.log('Grouped sales, prior, targets and inventory verified',drillChecks,'groups,',scopedStock.length,'stock rows');
 const times=[];
 const corrected=u.applyFbaFeeCorrection(now,true);
 console.log('raw and corrected',data.current.gross_profit,u.aggregateData(corrected).gross_profit);
@@ -91,7 +116,7 @@ for(let i=0;i<12;i++){
   const before=performance.now();
   const html=renderToStaticMarkup(React.createElement(desk.default,{view:'manage',data,targets,historySource:{weekly},filters:{startDate:start,endDate:end,countries:[],shops:[],brands:[],managers:[],subCategories:[],parentAsins:[],childAsins:[],productNames:[]},actions:[],issues:[],source:'本地'}));
   times.push(Math.round(performance.now()-before));
-  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('达成率')&&html.includes('销售额趋势')&&html.includes('role="slider"')&&html.includes('原表暂算'));
+  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('库存仪表盘')&&html.includes('达成率')&&html.includes('销售额趋势')&&html.includes('role="slider"')&&html.includes('原表暂算'));
 }
 const by=k=>c.breakdown(data,targets,k,'gross_profit',start,end);
 const amount=g=>g.reduce((v,r)=>v+(r.actual||0),0);

@@ -9,6 +9,7 @@ interface DateRangePickerProps {
     endDate: string;
     periodMode: PeriodMode;
     canUseDay?:boolean;
+    cutoff?:string;
     onChange: (start: string, end: string, mode: PeriodMode) => void;
 }
 
@@ -19,12 +20,13 @@ const toDate = (text: string) => {
 
 const startOfMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1);
 
-const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date }[] => {
-    const today = new Date();
+const presetRanges = (mode: PeriodMode, cutoff?:string): { label: string; start: Date; end: Date }[] => {
+    const today = cutoff?toDate(cutoff):new Date();
     const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const shift = (base: Date, days: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
     const weekRange = (anchor: Date) => getISOWeekDateRange(anchor);
 
+    if (mode === 'day' && cutoff) return [1,7,14,30].map(n=>({label:n===1?'最新一天':'近 '+n+' 天',start:shift(t,1-n),end:t}));
     if (mode === 'day') {
         return [
             { label: '今天', start: t, end: t },
@@ -38,6 +40,10 @@ const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date
     if (mode === 'week') {
         const current = weekRange(t);
         const last = weekRange(shift(t, -7));
+        if(cutoff){
+            const end=current.end<=t?current.end:last.end;
+            return [1,4,8].map(n=>({label:n===1?'最近完整周':'近 '+n+' 个完整周',start:shift(end,1-7*n),end}));
+        }
         const four = weekRange(shift(t, -7 * 3));
         const eight = weekRange(shift(t, -7 * 7));
         return [
@@ -53,14 +59,14 @@ const presetRanges = (mode: PeriodMode): { label: string; start: Date; end: Date
     const minus = (n: number) => new Date(t.getFullYear(), t.getMonth() - n, 1);
     const thisMonthEnd = new Date(t.getFullYear(), t.getMonth() + 1, 0);
     return [
-        { label: '本月', start: monthStart, end: thisMonthEnd },
-        { label: '上月', start: lastMonthStart, end: lastMonthEnd },
+        { label: cutoff?'数据截止月':'本月', start: monthStart, end: thisMonthEnd },
+        { label: cutoff?'前一月':'上月', start: lastMonthStart, end: lastMonthEnd },
         { label: '近 3 个月', start: minus(2), end: thisMonthEnd },
         { label: '近 6 个月', start: minus(5), end: thisMonthEnd },
     ];
 };
 
-export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange, canUseDay=true }) => {
+export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange, canUseDay=true, cutoff }) => {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<PeriodMode>(periodMode);
     const [pendingStart, setPendingStart] = useState<Date | null>(null);
@@ -123,6 +129,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
         <div className="tl-calendar relative" ref={rootRef}>
             <button
                 type="button"
+                aria-label={'选择时间范围，'+triggerText+'，'+modeLabel(periodMode)}
                 aria-expanded={open} onClick={() => setOpen(value => !value)}
                 className="flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-700 bg-slate-900/70 px-3 py-2.5 text-left transition hover:border-sky-500/60"
             >
@@ -152,7 +159,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                             ))}
                         </div>
                         <div className="flex flex-1 flex-wrap gap-1 sm:mt-2 sm:flex-col sm:flex-nowrap">
-                            {presetRanges(mode).map(preset => (
+                            {presetRanges(mode,cutoff).map(preset => (
                                 <button
                                     key={preset.label}
                                     type="button"
@@ -226,7 +233,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                         </div>
 
                         <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
-                            {pendingStart ? '再点一天作为区间结束' : '点两天选择起止日期，可用快捷选项选择完整周或月'}
+                            {pendingStart ? '再点一天作为区间结束' : '选择起止日期，或使用快捷区间'}
                         </p>
                     </div>
                 </div>

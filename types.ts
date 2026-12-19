@@ -160,6 +160,7 @@ export interface SearchTermRow {
 
 // New: FBA Inventory Data Row
 export interface InventoryRow {
+    missing_fields?:string[];
     // 基础信息
     parent_asin: string;    // 1
     warehouse: string;      // 2

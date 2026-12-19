@@ -236,10 +236,11 @@ export async function fetchCloudTargets(startDate: string, endDate: string, toke
 }
 
 /** Pin every page to the first snapshot. Never publish a partial list as the full inventory. */
-export async function fetchCloudInventory(token:string, signal?:AbortSignal) {
+export async function fetchCloudInventory(token:string, signal?:AbortSignal, requestedDate='') {
   type Page = {date:string|null; total?:number|null; nextOffset?:number|null; rows:Record<string,unknown>[]};
   const load = (date:string,offset:number) => request<Page>('/api/inventory?offset='+offset+(date?'&date='+date:''),token,signal);
-  const first = await load('',0);
+  const first = await load(requestedDate,0);
+  if(requestedDate && first.date!==requestedDate) throw Error('库存快照日期不匹配');
   if (!first.date || !first.rows.length) throw Error('尚无库存快照');
   if (first.nextOffset === undefined) throw Error('库存接口版本过旧，无法核实完整性');
   const rows = [...first.rows];

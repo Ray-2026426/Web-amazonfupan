@@ -36,7 +36,7 @@ export function WorkspaceNav({reportsOnly,active,select,toggle,desktop,collapsed
                         {!compact&&k==='tasks'&&tasks>0&&<span>{tasks}</span>}
                     </button>;
                 })}
-                {compact&&<button title="展开筛选" aria-label="展开筛选" onClick={toggle}><SlidersHorizontal size={18}/></button>}
+                {compact&&active!=='manage'&&<button title="展开筛选" aria-label="展开筛选" onClick={toggle}><SlidersHorizontal size={18}/></button>}
             </nav>
             <div className="tl-filter-slot" hidden={compact}>{children}</div>
         </aside>

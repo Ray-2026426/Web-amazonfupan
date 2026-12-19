@@ -1065,6 +1065,13 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
             ageFields[`${range.field}_cost`] = buckets[range.field] * unitCost;
         }
         return {
+            missing_fields: [
+                ...(!row.age_raw || !Object.values(buckets).some(v=>v>0) ? ['age'] : []),
+                ...(row.fulfillable==null ? ['fba_sellable_qty'] : []),
+                ...(row.inbound_shipped==null ? ['fba_inbound_shipped_qty'] : []),
+                ...(row.inbound_receiving==null ? ['fba_inbound_receiving_qty'] : []),
+                ...(row.unsellable==null ? ['fba_unsellable_qty'] : []),
+            ],
             parent_asin: text('parent_asin'),
             warehouse: 'FBA',
             shop_name: text('shop_name'),
@@ -1094,6 +1101,11 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
             fba_reserved_cost: reserved * unitCost,
             fba_transferring_qty: inboundWorking,
             fba_transferring_cost: inboundWorking * unitCost,
+            fba_inbound_working_qty: inboundWorking,
+            fba_inbound_shipped_qty: inboundShipped,
+            fba_inbound_shipped_cost: inboundShipped * unitCost,
+            fba_inbound_receiving_qty: inboundReceiving,
+            fba_inbound_receiving_cost: inboundReceiving * unitCost,
             fba_pending_qty: inboundShipped + inboundReceiving,
             fba_pending_cost: (inboundShipped + inboundReceiving) * unitCost,
             fba_unsellable_qty: unsellable,
@@ -1614,7 +1626,7 @@ export function applyStockSnapshot(sales:DataRow[],stock:InventoryRow[]) {
   const quantities=new Map<string,number>();
   const pools=new Map<string,{key:string;qty:number}[]>();
   for(const [index,r] of stock.entries()){
-    if(!r.shop_name || !r.asin || !Number.isFinite(r.fba_sellable_qty) || r.fba_sellable_qty<0)continue;
+    if(!r.shop_name || !r.asin || r.missing_fields?.includes('fba_sellable_qty') || !Number.isFinite(r.fba_sellable_qty) || r.fba_sellable_qty<0)continue;
     const shops=inventoryShops(r.shop_name);
     for(const shop of shops){
       const k=key(shop,r.asin);

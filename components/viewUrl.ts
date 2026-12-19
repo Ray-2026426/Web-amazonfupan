@@ -34,7 +34,7 @@ export const readViewFromUrl = (): UrlView => {
     for (const [key, field] of Object.entries(LIST_KEYS)) {
         const raw = query.get(key);
         if (!raw) continue;
-        const values = raw.split(',').map(item => item.trim()).filter(Boolean);
+        const values = query.get(key+'List')==='1' ? query.getAll(key) : raw.split(',').map(item => item.trim()).filter(Boolean);
         if (values.length) (filters as Record<string, string[]>)[field] = values;
     }
     const requestedStart = query.get('from') || '';
@@ -65,7 +65,11 @@ export const toQuery = (mode: PeriodMode, filters: FilterState, currentOwners=fa
     if (filters.endDate) query.set('to', filters.endDate);
     for (const [key, field] of Object.entries(LIST_KEYS)) {
         const values = (filters as unknown as Record<string, string[]>)[field];
-        if (Array.isArray(values) && values.length) query.set(key, values.join(','));
+        if (!Array.isArray(values) || !values.length) continue;
+        if (values.some(value=>value.includes(','))) {
+            query.set(key+'List','1');
+            for(const value of values)query.append(key,value);
+        } else query.set(key, values.join(','));
     }
     return query.toString();
 };

@@ -1,9 +1,10 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
-import {applyFbaFeeCorrection, filterScopedRows} from '../utils';
+import {applyFbaFeeCorrection} from '../utils';
+import {scopeMatcher} from '../utils/workbenchScope';
 import type {DataRow, FilterState, PeriodMode} from '../types';
 import type {AnalysisData} from '../utils/contribution';
 import {fetchDeskDays} from '../cloudData';
-import {indicators,inGroup,isRatio,series,trendWindow,type Indicator,type Lens,type Group,type TrendRow,type Point} from '../utils/cockpit';
+import {indicators,isRatio,series,trendWindow,type Indicator,type Group,type TrendRow,type Point} from '../utils/cockpit';
 
 export type HistorySource={monthly:DataRow[];weekly:DataRow[];token?:string;refresh:number};
 const unit={day:'日',week:'周',month:'月'};
@@ -34,7 +35,7 @@ function useHistory(data:AnalysisData,source:HistorySource|undefined,filters:Fil
     const rows=useMemo(()=>{
         if (!extra) return data.currentRows;
         if (loading || !history) return [];
-        const filtered=filterScopedRows<TrendRow>(history,{start:new Date(from+'T00:00:00'),end:new Date(end+'T00:00:00')},filters);
+        const filtered=(history as TrendRow[]).filter(r=>r.date>=from&&r.date<=end).filter(scopeMatcher(filters));
         return remote?applyFbaFeeCorrection(filtered,corrected):filtered;
     },[history,loading,extra,remote,from,end,data.currentRows,filters,corrected]);
     return {rows,from,end,grain,remote,loading,failed:remote&&loaded?.failed};
@@ -112,8 +113,8 @@ function Plot({points,metric,grain}:{points:Point[];metric:Indicator;grain:Perio
     </div>;
 }
 
-export function CockpitTrend({metric,group,lens,data,source,filters,corrected,focused}:{
-    metric:Indicator;group:Group;lens:Lens;data:AnalysisData;source?:HistorySource;filters:FilterState;corrected:boolean;focused:boolean
+export function CockpitTrend({metric,group,data,source,filters,corrected}:{
+    metric:Indicator;group:Group;data:AnalysisData;source?:HistorySource;filters:FilterState;corrected:boolean
 }) {
     const history=useHistory(data,source,filters,corrected);
     const {rows,from,end,grain:minimum}=history;
@@ -125,9 +126,8 @@ export function CockpitTrend({metric,group,lens,data,source,filters,corrected,fo
         if(from.slice(0,7)!==end.slice(0,7)) grains.push('month');
     }
     const grain=grains.includes(choice)?choice:minimum;
-    const filtered=useMemo(()=>focused?rows.filter(r=>inGroup(r,lens,group.id)):rows,[rows,lens,group.id,focused]);
-    const points=useMemo(()=>series(filtered,group.parts.includes('未分配')?[]:group.targets,from,end,grain,metric),
-        [filtered,group,from,end,grain,metric]);
+    const points=useMemo(()=>series(rows,group.parts.includes('未分配')?[]:group.targets,from,end,grain,metric),
+        [rows,group,from,end,grain,metric]);
     const valid=points.filter(p=>p.actual!=null);
     const prior=group.stats[metric].changes;
     const monthOrWeek=data.grain && data.grain!=='day';

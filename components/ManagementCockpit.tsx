@@ -1,25 +1,31 @@
 import React, {useDeferredValue, useMemo, useRef, useState} from 'react';
 import {ArrowDown,ArrowUp,ChevronLeft,ChevronRight,Info,Search} from 'lucide-react';
-import type {FilterState,TargetRow} from '../types';
-import {formatDate} from '../utils';
+import type {FilterState,TargetRow,InventoryRow} from '../types';
+import {formatDate,resolveProductImage,type ProductImageLookup} from '../utils';
+import {ProductImageThumb} from './ProductImageThumb';
+import {OperatingInsights,StockDashboard} from './OperatingInsights';
+import type {WorkbenchScopeState} from './WorkbenchScope';
+import {availableLenses,defaultLens,scopeKey} from '../utils/workbenchScope';
+import {stockHealth} from '../utils/stockDashboard';
+import type {Diagnosis} from '../utils/signals';
 import type {AnalysisData} from '../utils/contribution';
 import {attainment,cockpit,indicators,isRatio,keys,lenses,type Group,type Lens,type Indicator} from '../utils/cockpit';
 import {CockpitTrend,format,pct,type HistorySource} from './CockpitTrend';
-import ContributionBoard from './ContributionBoard';
 import './management-cockpit.css';
 
-type Props=Pick<React.ComponentProps<typeof ContributionBoard>,'open'|'tracked'|'products'|'follow'|'version'> & {
+type Props={
+    scope?:WorkbenchScopeState;inventory:InventoryRow[];products:Diagnosis[];open:(p:Diagnosis)=>void;imageLookup?:ProductImageLookup;
     controls:ReturnType<typeof useCockpitControls>; data:AnalysisData; targets:TargetRow[]; filters:FilterState; corrected:boolean; source?:HistorySource;
 };
 type Plan='pace'|'full';
-type Mode='actual'|'achievement'|'prior'|'annual';
-const modes:Record<Mode,string>={actual:'实际值',achievement:'达成率',prior:'环比',annual:'同比'};
+type Mode='actual'|'achievement'|'prior'|'annual'|'change'|'stock';
+const modes:Record<Mode,string>={actual:'实际值',achievement:'达成率',prior:'环比',annual:'同比',change:'环比增减',stock:'库存'};
 const colors=['#7762d5','#21aa98','#548ee9','#ecaa47','#da7296','#98a1b5'];
 const signed=(v:number|null,points:boolean)=>v==null?'—':(v>0?'+':'')+(v*100).toFixed(1)+(points?' pp':'%');
 const tone=(v:number|null)=>v==null||Math.abs(v)<.000001?'':v>0?'od-good':'od-bad';
 const gap=(k:Indicator,v:number)=>isRatio(k)?signed(v,true):(v>0?'+':'')+format(k,v);
 const direction=(k:Indicator)=>k==='ad_share'?-1:1;
-const groupName=(lens:Lens)=>lens==='overall'?'站点':lenses[lens];
+const groupName=(lens:Lens)=>lens==='overall'?'站点':lens==='variant'?'店铺子体':lenses[lens];
 function cell(g:Group,k:Indicator,mode:Mode,plan:Plan,covered:boolean){
     const stat=g.stats[k], actual=stat.actual, target=stat[plan];
     if (mode==='actual') return {value:actual,text:format(k,actual),score:null};
@@ -28,7 +34,8 @@ function cell(g:Group,k:Indicator,mode:Mode,plan:Plan,covered:boolean){
         const zero=covered&&k==='ad_share'&&target>0&&actual===0;
         return {value,text:zero?'零投放达标':pct(value),score:zero?1:value==null?null:value-1};
     }
-    const change=stat.changes[mode==='prior'?0:1];
+    const change=stat.changes[mode==='annual'?1:0];
+    if(mode==='change')return {value:change?.delta??null,text:change?gap(k,change.delta):'—',score:change?direction(k)*change.delta:null};
     const value=change?.display??null;
     return {value,text:change&&value==null?gap(k,change.delta):signed(value,isRatio(k)),score:value==null?null:direction(k)*value};
 }
@@ -65,10 +72,10 @@ function MetricCard({k,group,plan,selected,select,data}:{
     </button>;
 }
 
-function Composition({groups,lens,pick,selected}:{groups:Group[];lens:Lens;pick:(s:string)=>void;selected:string}){
+function Composition({groups,lens,pick,viewAll}:{groups:Group[];lens:Lens;pick:(s:string)=>void;viewAll:()=>void}){
     const [metric,set]=useState<'sales_amount'|'sales_quantity'>('sales_amount');
     const slices=useMemo(()=>{
-        const positive=groups.map(g=>({id:g.id,name:g.name,n:g.stats[metric].actual})).filter(s=>s.n>0).sort((a,b)=>b.n-a.n);
+        const positive=groups.map(g=>({id:g.id,name:lens==='variant'?g.name+' · '+(g.current[0]?.shop_name||''):g.name,n:g.stats[metric].actual})).filter(s=>s.n>0).sort((a,b)=>b.n-a.n);
         const total=positive.reduce((s,r)=>s+r.n,0);
         const head=positive.slice(0,5);
         if(positive.length>5)head.push({name:'其他 '+(positive.length-5)+' 项',id:'',n:positive.slice(5).reduce((s,r)=>s+r.n,0)});
@@ -78,7 +85,7 @@ function Composition({groups,lens,pick,selected}:{groups:Group[];lens:Lens;pick:
             offset+=share;
             return {...s,share,start,color:colors[i]};
         });
-    },[groups,metric]);
+    },[groups,metric,lens]);
     return <section className="od-panel cp-mix">
         <header><div><h2>{groupName(lens)}构成</h2><small>按正值合计</small></div>
             <div className="cp-switch">{(['sales_amount','sales_quantity'] as const).map(k=>
@@ -87,30 +94,41 @@ function Composition({groups,lens,pick,selected}:{groups:Group[];lens:Lens;pick:
             <div className="cp-wheel">
                 <svg viewBox="0 0 120 120" aria-label={indicators[metric]+'占比'} role="img">
                     {slices.map(s=><circle key={s.id} cx="60" cy="60" r="49" pathLength="100" fill="none" stroke={s.color}
-                        strokeWidth={selected&&s.id===selected?18:14} strokeDasharray={Math.max(.002,s.share*100-(slices.length===1?0:Math.min(.55,s.share*20)))+' 100'}
+                        style={{cursor:'pointer'}} onClick={()=>s.id?pick(s.id):viewAll()} strokeWidth={14} strokeDasharray={Math.max(.002,s.share*100-(slices.length===1?0:Math.min(.55,s.share*20)))+' 100'}
                         strokeDashoffset={-s.start*100} transform="rotate(-90 60 60)">
                         <title>{s.name+' '+pct(s.share)}</title></circle>)}
                 </svg>
                 <span>前三占比<b>{pct(slices.slice(0,3).reduce((n,s)=>n+s.share,0))}</b></span>
             </div>
-            <div className="cp-legend">{slices.map(s=><button key={s.id} disabled={!s.id} aria-pressed={!!s.id&&s.id===selected}
-                title={s.name+' · '+format(metric,s.n)} onClick={()=>pick(s.id===selected?'':s.id)}>
+            <div className="cp-legend">{slices.map(s=><button key={s.id}
+                title={s.name+' · '+format(metric,s.n)} onClick={()=>s.id?pick(s.id):viewAll()}>
                 <i style={{background:s.color}}/><span>{s.name}</span><b>{pct(s.share)}</b></button>)}</div>
         </div>:<div className="cp-empty">暂无正值记录</div>}
+        <button className="od-link cp-all" onClick={viewAll}>查看全部{groupName(lens)} <ChevronRight size={14}/></button>
     </section>;
 }
 
-function Matrix({groups,lens,plan,selected,pick,data}:{
-    key?:string;groups:Group[];lens:Lens;plan:Plan;selected:string;pick:(s:string)=>void;data:AnalysisData
+const stockLabels=['可售量','动销覆盖','不足 14 天','积压或滞销','共享仓子体'];
+function stockCells(g:Group,days:number){
+    const h=stockHealth(g.current,days);
+    return [h.qty,h.cover,h.low,h.slow,g.current.length?h.pooled:null].map((value,i)=>({
+        value,text:value==null?'—':value.toLocaleString('zh-CN',{maximumFractionDigits:1})+(i===1?' 天':''),
+        score:((i===2||i===3)&&value>0)?-1:null
+    }));
+}
+function Matrix({groups,lens,plan,pick,data,mode,setMode,canOpen,imageLookup}:{
+    key?:string;groups:Group[];lens:Lens;plan:Plan;pick:(s:string)=>void;data:AnalysisData;mode:Mode;
+    setMode:(m:Mode)=>void;canOpen:(g:Group)=>boolean;imageLookup?:ProductImageLookup
 }){
-    const [mode,setMode]=useState<Mode>('actual');
     const [query,search]=useState(''), needle=useDeferredValue(query.trim().toLowerCase());
-    const [order,sort]=useState<Indicator>('sales_amount'),[desc,reverse]=useState(true),[page,go]=useState(0);
+    const [order,sort]=useState<Indicator>(mode==='stock'?'gross_profit':'sales_amount'),[desc,reverse]=useState(true),[page,go]=useState(0);
+    React.useEffect(()=>{go(0);sort(mode==='stock'?'gross_profit':'sales_amount');reverse(true)},[mode]);
+    const labels=mode==='stock'?stockLabels:keys.map(k=>indicators[k]);
     const {items,peak}=useMemo(()=>{
         const peak=Object.fromEntries(keys.map(k=>[k,0]));
-        const items=groups.filter(g=>!needle||g.name.toLowerCase().includes(needle)||g.current.some(r=>r.product_name?.toLowerCase().includes(needle)))
+        const items=groups.filter(g=>!needle||g.name.toLowerCase().includes(needle)||g.current.some(r=>[r.product_name,r.child_asin,r.parent_asin,r.shop_name,r.manager].some(v=>v?.toLowerCase().includes(needle))))
             .map(g=>{
-                const cells=keys.map(k=>{
+                const cells=mode==='stock'?stockCells(g,data.dayCount):keys.map(k=>{
                     const c=cell(g,k,mode,plan,data.hasCoverage);
                     peak[k]=Math.max(peak[k],Math.abs(c.value??0));
                     return c;
@@ -119,34 +137,40 @@ function Matrix({groups,lens,plan,selected,pick,data}:{
             });
         items.sort((a,b)=>a.v==null||b.v==null?Number(a.v==null)-Number(b.v==null):(a.v-b.v)*(desc?-1:1));
         return {items,peak};
-    },[mode,groups,needle,order,desc,plan,data.hasCoverage]);
+    },[mode,groups,needle,order,desc,plan,data.hasCoverage,data.dayCount]);
     const pages=Math.ceil(items.length/10), index=Math.max(0,Math.min(pages-1,page));
-    const comparison=data.comparison[mode==='prior'?0:1];
+    const comparison=data.comparison[mode==='annual'?1:0];
     return <section className="od-panel cp-matrix">
         <header><div><h2>{groupName(lens)}对比 <span>{items.length}</span></h2>
-            <small>{mode==='actual'?'条形按各列最大绝对值缩放':mode==='achievement'?(plan==='pace'?'序时目标':'周期目标')+' · 广告占比越低越好':
+            <small>{mode==='stock'?'仅含本期业绩商品 · 共享仓组内去重，跨组不可相加':mode==='actual'?(lens==='variant'?'点击子体查看商品诊断':'点击行继续下钻'):mode==='achievement'?(plan==='pace'?'序时目标':'周期目标')+' · 广告占比越低越好':
                 (comparison.daily?'金额和销量按日均 · ':'')+'比率变化用百分点，基期为零显示增减额'}</small></div>
             <div className="cp-tools">
-                <label className="od-search"><Search size={15}/><input type="search" placeholder="搜索分组或品名" aria-label="搜索分组或品名" value={query}
+                <label className="od-search"><Search size={15}/><input type="search" placeholder="查找 ASIN、品名" aria-label="在当前列表查找" value={query}
                     onChange={e=>{search(e.target.value);go(0)}}/></label>
-                <div className="cp-switch">{(Object.keys(modes) as Mode[]).map(m=><button key={m} aria-pressed={mode===m} onClick={()=>{setMode(m);go(0)}}>{modes[m]}</button>)}</div>
+                <div className="cp-switch">{(Object.keys(modes) as Mode[]).map(m=><button key={m} aria-pressed={mode===m} onClick={()=>setMode(m)}>{modes[m]}</button>)}</div>
             </div>
         </header>
         <div className="cp-scroll">
             <div className="cp-row cp-head">
-                <span>{groupName(lens)}</span>{keys.map(k=><button key={k} aria-pressed={order===k} onClick={()=>{sort(k);reverse(order===k?!desc:true);go(0)}}>
-                    {indicators[k]}{order===k&&(desc?<ArrowDown size={13}/>:<ArrowUp size={13}/>)}</button>)}
+                <span>{groupName(lens)}</span>{keys.map((k,i)=><button key={k} aria-pressed={order===k} onClick={()=>{sort(k);reverse(order===k?!desc:true);go(0)}}>
+                    {labels[i]}{order===k&&(desc?<ArrowDown size={13}/>:<ArrowUp size={13}/>)}</button>)}
             </div>
             {items.slice(index*10,index*10+10).map(({g,cells})=>{
-                const info=lens==='siteParent'?g.current.at(-1)?.product_name:'';
-                return <button key={g.id} className="cp-row" aria-pressed={selected===g.id} onClick={()=>pick(selected===g.id?'':g.id)}>
-                    <span title={g.name}><b>{g.name}</b>{mode==='achievement'&&g.conflicts.length>0?<small className="cp-behind">目标暂算</small>:!g.current.length?<small>本期缺记录</small>:info?<small title={info}>{info}</small>:null}</span>
+                const row=g.current.at(-1)||g.bases[0]?.at(-1)||g.bases[1]?.at(-1);
+                const info=lens==='variant'?[row?.shop_name,row?.product_name].filter(Boolean).join(' · '):lens==='siteParent'?row?.product_name:'';
+                return <button key={g.id} className="cp-row" disabled={!canOpen(g)} onClick={()=>pick(g.id)}>
+                    <span className="cp-object" title={g.name}>
+                        {info&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:row.child_asin,productName:row.product_name})} asin={row.child_asin}/>}
+                        <span><b>{g.name}</b>{info&&<small title={info}>{info}</small>}
+                        {mode==='achievement'&&g.conflicts.length>0?<small className="cp-behind">目标暂算</small>:!g.current.length?<small>本期缺记录</small>:null}</span>
+                        {canOpen(g)&&<ChevronRight size={14}/>}
+                    </span>
                     {cells.map(({value,text,score},i)=>{
                         const k=keys[i],scale=peak[k]?Math.abs(value??0)/peak[k]:0;
                         const color=mode==='actual'?(value<0?'var(--bad)':'var(--accent)'):score>0?'var(--good)':'var(--bad)';
-                        return <span key={k} className={tone(score)} title={indicators[k]+' · '+text}
-                            style={{background:mode!=='actual'&&score?'color-mix(in srgb,'+color+' '+Math.min(22,5+Math.abs(score)*(isRatio(k)&&mode!=='achievement'?220:30))+'%,transparent)':undefined}}>
-                            {mode==='actual'&&<i style={{width:scale*100+'%',background:color}}/>}{text}</span>;
+                        return <span key={k} className={tone(score)} title={labels[i]+' · '+text}
+                            style={{background:mode!=='actual'&&mode!=='change'&&score?'color-mix(in srgb,'+color+' '+Math.min(22,5+Math.abs(score)*(isRatio(k)&&mode!=='achievement'?220:30))+'%,transparent)':undefined}}>
+                            {(mode==='actual'||mode==='change')&&<i style={{width:scale*100+'%',background:color}}/>}{text}</span>;
                     })}
                 </button>;
             })}
@@ -159,64 +183,67 @@ function Matrix({groups,lens,plan,selected,pick,data}:{
 
 // 云端换日期时会暂时卸载驾驶台，选择保存在外层工作台。
 export function useCockpitControls(){
-    const [lens,setLens]=useState<Lens>('overall');
-    const [selection,select]=useState('');
     const [metric,setMetric]=useState<Indicator>('sales_amount');
     const [basis,setBasis]=useState<Plan>('pace');
-    return {lens,setLens,selection,select,metric,setMetric,basis,setBasis};
+    return {metric,setMetric,basis,setBasis};
 }
-export default function ManagementCockpit({data,targets,filters,source,corrected,controls,...board}:Props){
+export default function ManagementCockpit({data,targets,filters,source,corrected,controls,scope,inventory,products,open,imageLookup}:Props){
     const {startDate:start,endDate:finish}=filters;
     const end=data.through?formatDate(data.through):'';
-    const {lens,setLens,selection,select,metric,setMetric,basis,setBasis}=controls;
-    const [expanded,expand]=useState(false);
-    const top=useRef<HTMLDivElement>(null);
+    const {metric,setMetric,basis,setBasis}=controls;
+    const lens=scope?.lens||defaultLens(filters);
+    const [mode,setMode]=useState<Mode>('actual');
+    const matrix=useRef<HTMLDivElement>(null);
     const plan=end&&end<finish?basis:'full';
-    const {total,groups}=useMemo(()=>cockpit(data,targets,start,finish,lens),[data,targets,start,finish,lens]);
-    const focus=groups.find(g=>g.id===selection),group=focus||total;
+    const {total:group,groups}=useMemo(()=>cockpit(data,targets,start,finish,lens),[data,targets,start,finish,lens]);
     const conflicts=group.conflicts;
-    const active=focus?.id||'';
-    const scoped=useMemo(()=>focus?{...data,currentRows:focus.current,comparison:data.comparison.map((c,i)=>({...c,rows:focus.bases[i]}))}:data,[focus,data]);
+    const children=useMemo(()=>new Map(products.map(p=>[p.key,p])),[products]);
     const choose=(id:string)=>{
-        select(id);
-        top.current?.scrollIntoView({block:'nearest'});
-        top.current?.focus({preventScroll:true});
+        const picked=groups.find(g=>g.id===id);
+        if(!picked)return;
+        if(lens!=='variant')scope?.drill(picked.parts);
+        else if(children.has(id))open(children.get(id));
     };
+    const row=group.current.find(r=>r.sessions_status!=='cost_only')||group.current[0];
+    const parent=lens==='variant';
+    const contexts=(key:'manager'|'brand'|'sub_category')=>[...new Set(group.current.map(r=>r[key]).filter(Boolean))].join('、');
     return <div className="cp">
-        <div className="cp-nav" tabIndex={-1} ref={top}>
-            <div className="cp-switch" role="group" aria-label="经营维度">{(Object.keys(lenses) as Lens[]).map(l=>
-                <button key={l} aria-pressed={lens===l} onClick={()=>{setLens(l);select('')}}>{lenses[l]}</button>)}</div>
-            <select aria-label="查看分组" value={active} onChange={e=>select(e.target.value)}>
-                <option value="">全部{groupName(lens)}</option>
-                {groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
-            </select>
+        <div className="cp-nav">
+            {parent?<div className="cp-parent">
+                {row&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:row.child_asin,productName:row.product_name})} asin={row.child_asin}/>}
+                <div><h2>父体分析 · {filters.parentAsins[0]}{row?.product_name&&<span title={row.product_name}>{row.product_name}</span>}</h2>
+                    <small>{[filters.countries[0],contexts('brand'),contexts('sub_category'),contexts('manager'),groups.filter(g=>g.current.length).length+' 个店铺子体'].filter(Boolean).join(' · ')}</small></div>
+            </div>:<><span className="cp-by">对比维度</span><div className="cp-switch" role="group" aria-label="分组维度">{(scope?.options||availableLenses(filters)).map(l=>
+                <button key={l} aria-pressed={lens===l} onClick={()=>scope?.groupBy(l)}>{groupName(l)}</button>)}</div></>}
+            {!parent&&<button className="od-link" onClick={()=>{scope?.groupBy('siteParent');setMode('actual');matrix.current?.scrollIntoView({block:'start'})}}>
+                查看父体排名 <ChevronRight size={14}/></button>}
             {end&&end<finish&&<div className="cp-switch" aria-label="达成口径">
                 <button aria-pressed={plan==='pace'} onClick={()=>setBasis('pace')}>序时</button>
                 <button aria-pressed={plan==='full'} onClick={()=>setBasis('full')}>全周期</button>
             </div>}
         </div>
-        {selection&&!focus&&<div role="status" className="cp-focus">所选分组在当前范围无记录，已显示全部<button onClick={()=>select('')}>清除选择</button></div>}
-        {focus&&<div className="cp-focus"><b>{focus.name}</b><button onClick={()=>select('')}>返回全部</button></div>}
         <div className="cp-cards">{keys.map(k=><MetricCard key={k} k={k} group={group} data={data} plan={plan} selected={metric===k} select={()=>setMetric(k)}/>)}</div>
         <div className="cp-meta">
             {!data.hasCoverage?<strong>区间覆盖不足，暂停达成和对比</strong>:!group.targets.length||group.parts.includes('未分配')?<span>暂无匹配目标</span>:null}
             {!!conflicts.length&&<details><summary>目标待核 · {conflicts.length} 组原表暂算</summary>{conflicts.map(c=><small key={c}>{c}</small>)}</details>}
             <details><summary><Info size={13}/> 指标口径</summary>
-                <small>实际 {start} 至 {end||'待核'}。月目标按自然日分摊，序时算至数据截止日，全周期算至所选结束日。冲突目标按原表暂算，贡献明细暂停对应达成。</small>
+                <small>实际 {start} 至 {end||'待核'}。月目标按自然日分摊，序时算至数据截止日，全周期算至所选结束日。冲突目标按原表暂算。</small>
                 {data.comparison.map(c=><small key={c.label}>{c.label} · {formatDate(c.period.start)} 至 {formatDate(c.period.end)} · {!c.base?'基期不足':c.daily?'数量和金额比较日均':'同期合计'}</small>)}
                 <small>毛利率为毛利额除以销售额，广告占比为广告费除以销售额。两者目标同样用目标合计计算，变化用百分点（pp）。广告达成按目标占比除以实际占比，其余按实际除以目标。</small>
-                <small>变化率按增减额除以基期绝对值，零基期显示增减额。缺记录、缺字段或无有效分母显示 —。构成和分组对比保留同级全部对象，点选后联动指标、趋势和贡献明细。</small>
+                <small>变化率按增减额除以基期绝对值，零基期显示增减额。缺记录、缺字段或无有效分母显示 —。库存覆盖按可独立计算的动销商品合计可售量除以区间日均销量。</small>
             </details>
         </div>
         <div className="cp-charts">
-            <CockpitTrend {...{metric,group,lens,data,filters,source,corrected}} focused={!!focus}/>
-            <Composition {...{groups,lens}} selected={active} pick={choose}/>
+            <CockpitTrend {...{metric,group,data,filters,source,corrected}}/>
+            <Composition {...{groups,lens}} pick={choose} viewAll={()=>matrix.current?.scrollIntoView({block:'start'})}/>
         </div>
-        <Matrix key={lens} {...{groups,lens,plan,data}} selected={active} pick={choose}/>
-        <details className="cp-detail" onToggle={e=>expand(e.currentTarget.open)}>
-            <summary>贡献明细与导出{focus?' · '+focus.name:''}</summary>
-            {expanded&&<ContributionBoard key={lens+active} data={scoped} targets={group.targets} start={start} finish={finish}
-                {...board} version={board.version+(focus?' · '+focus.name:'')}/>}
-        </details>
+        <OperatingInsights data={data} total={group}/>
+        <StockDashboard data={data} inventory={inventory} inspect={()=>{
+            setMode('stock');matrix.current?.scrollIntoView({block:'start'});
+        }}/>
+        <div ref={matrix}>
+            <Matrix key={lens+scopeKey(filters)+start+finish} {...{groups,lens,plan,data,mode,setMode,imageLookup}} pick={choose}
+                canOpen={g=>lens==='variant'?children.has(g.id):!!g.current.length||g.bases.some(b=>b.length)}/>
+        </div>
     </div>;
 }

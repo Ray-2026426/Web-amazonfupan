@@ -10,7 +10,7 @@ import trendHandler from '../api/trend.js';
 import dataHandler from '../api/data.js';
 import coverageHandler from '../api/coverage.js';
 
-const {cockpit:cp,cloud,board,assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
+const {scope,stock,scopeUI,cockpit:cp,cloud,board,assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
 const start='2026-12-01', finish='2026-12-31';
 const row=(g,child='A',parent='P',other={})=>({child_asin:child,parent_asin:parent,country:'美国',shop_name:'甲',currency:'USD',sid:'1',
   gross_profit:g,sales_quantity:10,sales_amount:100,ad_spend:0,sessions:60,sessions_status:'reported',order_quantity:5,manager:'运营',
@@ -47,7 +47,8 @@ test('驾驶台卡片同时呈现目标达成、环比和同比，管理页与�
   const cards=manage.split('class="cp-kpi od-panel"').slice(1).map(x=>x.split('</button>')[0]);
   assert.equal(cards.length,5);
   assert.match(cards[2],/毛利额.*12,480.*14,000.*达成率.*89.1%.*差额.*1,520.*1,840.*环比.*12.8%.*同比/);
-  assert.match(manage,/二级类目 × 站点.*站点 × 父体.*销售额趋势.*站点构成.*站点对比.*贡献明细与导出/);
+  assert.match(manage,/二级类目 × 站点.*站点 × 父体.*销售额趋势.*品牌构成.*流量与转化.*广告效率.*毛利环比拆解.*库存仪表盘.*品牌对比/);
+  assert.doesNotMatch(manage,/贡献明细与导出|预警与行动|本期毛利减少前五|预警规则与数据口径|查看分组|cx-queues/);
   const details=render(board.default,{data,targets,products:[],start,finish});
   assert.match(details,/展开证据/);
   assert.match(details,/展开变体/);
@@ -478,4 +479,91 @@ test('驾驶台云端日趋势使用读权限和币种、限制查询跨度，�
   assert.equal(cp.inGroup(daily[0],'siteParent',JSON.stringify(['美国','P'])),true);
   assert.equal(u.applyFbaFeeCorrection(daily,true)[0].gross_profit,12);
   assert.equal(c.sumRows(daily,'ad_spend'),null);
+});
+
+
+test('工作台的分组和筛选使用同一组键，保留多选，返回上层保留当前日期',()=>{
+  const filters=scope.resetScope({startDate:start,endDate:finish});
+  const base={...filters,brands:['甲','乙']};
+  const steps=[];
+  const us=row(15,'X','P',{brand:'甲',sub_category:'类目A',manager:'王',fba_sellable_qty:10});
+  const list=[us,{...us,country:'英国'},{...us,brand:'乙'},{...us,sub_category:'类目B'},{...us,parent_asin:'Q'}];
+  let f=base;
+  for(const [level,parts,size] of [['brand',['甲'],4],['categorySite',['类目A','美国'],2],['siteParent',['美国','P'],1]]){
+    assert.equal(scope.defaultLens(f),level);
+    const step=scope.descend(f,level,parts);
+    steps.push(step);
+    f=step.after;
+    assert.equal(list.filter(scope.scopeMatcher(f)).length,size);
+    assert.ok(!scope.availableLenses(f).includes(level));
+  }
+  assert.deepEqual(scope.availableLenses(f),['variant']);
+  assert.deepEqual(scope.retainDates(steps[0].before,{...f,endDate:start}),{...base,endDate:start});
+  assert.equal(scope.candidates(list,f,'parentAsins').length,2);
+  assert.equal(scope.candidates(list,f,'countries').length,2);
+  assert.equal(scope.candidates(list,f,'managers').length,1);
+  assert.equal(scope.scopeMatcher(f)({...us,brand:'甲,乙'}),false);
+  const unknown=scope.descend(filters,'siteParent',['美国','单品 · X']).after;
+  assert.equal(scope.scopeMatcher(unknown)({...us,parent_asin:'Unknown'}),true);
+  const pinned={...filters,countries:['美国']};
+  const focused=scope.descend(pinned,'siteParent',['美国','P']);
+  assert.equal(focused.before.countries,focused.after.countries);
+  const html=render(scopeUI.WorkbenchScope,{scope:{filters:f,path:steps}});
+  assert.match(html,/筛选.*整体.*品牌 甲.*类目A.*美国.*父体 P.*上一级/);
+  assert.doesNotMatch(html,/查看分组|侧边栏/);
+});
+test('站点父体下钻隔离同 ASIN 不同店铺，显示商品诊断、库存与归属',()=>{
+  const filters={...scope.resetScope({startDate:start,endDate:finish}),countries:['美国'],parentAsins:['P']};
+  const a=row(1,'A','P',{brand:'甲',sub_category:'类目',fba_sellable_qty:10});
+  const b={...a,sid:'2',shop_name:'乙',fba_sellable_qty:20};
+  const d=make([a,b],[a]);
+  const {groups}=cp.cockpit(d,[],start,finish,'variant');
+  assert.equal(groups.length,2);
+  assert.deepEqual(groups.map(g=>g.id),[w.productKey(a),w.productKey(b)]);
+  const html=render(desk.default,{view:'manage',data:d,targets:[],actions:[],filters,inventory:[]});
+  assert.match(html,/父体分析 · P.*甲.*2 个店铺子体.*库存仪表盘.*店铺子体对比.*点击子体查看商品诊断/);
+  assert.doesNotMatch(html,/NaN|Infinity|贡献明细与导出|预警与行动/);
+});
+test('库存按店铺商品取末次可售，去重共享仓，真零、无销量、无记录和缺天独立',()=>{
+  const us=row(0,'A','P',{date:start,fba_sellable_qty:100});
+  const current={...us,date:'2026-12-02',fba_sellable_qty:4};
+  const shared={...current,stockPools:[{key:'A',qty:60}],fba_sellable_qty:60};
+  const list=[us,current,{...current,child_asin:'B',fba_sellable_qty:0},{...current,child_asin:'C',sales_quantity:0},
+    {...current,child_asin:'D',stock_missing:true},{...current,child_asin:'E',sessions_status:'cost_only'},
+    {...shared,country:'法国'},{...shared,country:'德国'}];
+  const h=stock.stockHealth(list,10);
+  assert.equal(h.qty,68);assert.equal(h.pooled,2);assert.equal(h.unknown,1);
+  assert.equal(h.low,2);assert.equal(h.slow,1);assert.equal(h.rated,3);
+  within(h.cover,40/30);
+  assert.equal(stock.stockHealth(list,0).low,null);
+  assert.equal(stock.stockHealth([],31).qty,null);
+  assert.equal(stock.stockHealth([shared],31).cover,null);
+});
+test('库存仪表盘按期末快照分开在途、入库和库龄，历史无快照不借用最新库存',()=>{
+  const raw={shop_name:'甲',country:'美国',asin:'A',fulfillable:45,unsellable:3,total_onhand:60,inbound_shipped:8,inbound_receiving:4,
+    age_raw:{age_0_30:20,age_181_270:12,age_365_plus:5}};
+  const inventory=u.cloudInventoryToRows([raw]);
+  const snap=stock.stockSnapshot(inventory);
+  assert.deepEqual([snap.total,snap.sellable,snap.shipped,snap.receiving,snap.unsellable,snap.aged],[60,45,8,4,3,17]);
+  assert.equal(stock.stockSnapshot(u.cloudInventoryToRows([{asin:'B'}])).aged,null);
+  assert.equal(stock.stockSnapshot(u.cloudInventoryToRows([{asin:'B'}])).shipped,null);
+  const filters={...scope.resetScope({startDate:start,endDate:finish}),countries:['美国'],parentAsins:['P']};
+  const a=row(10,'A','P',{fba_sellable_qty:7});
+  assert.equal(stock.inventoryScope([...inventory,{...inventory[0],shop_name:'乙',country:'英国'}],[a],filters).length,1);
+  const props={view:'manage',targets:[],filters,actions:[],inventory};
+  const historical=render(desk.default,{...props,data:make([a],[])});
+  assert.match(historical,/业绩表末次记录/);assert.doesNotMatch(historical,/实际在途|库龄结构/);
+  const current=render(desk.default,{...props,data:{...make([a],[]),stockDate:finish}});
+  assert.match(current,/库存快照 2026-12-31.*实际在途.*入库中.*超 180 天.*库龄结构/);
+});
+test('云端历史库存按指定日期锁定第一页及后续页，拒绝日期漂移',async t=>{
+  let date=start;
+  t.mock.method(globalThis,'fetch',async url=>{
+    const query=new URL(url,'https://example.invalid').searchParams;
+    assert.equal(query.get('date'),start);
+    return Response.json({date,total:1,nextOffset:null,rows:[{asin:'A'}]});
+  });
+  const read=()=>cloud.fetchCloudInventory('test',undefined,start);
+  assert.equal((await read()).date,start);
+  date=finish;await assert.rejects(read(),/日期不匹配/);
 });
