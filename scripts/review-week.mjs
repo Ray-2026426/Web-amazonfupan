@@ -5,7 +5,7 @@ import z from 'node:zlib';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import assert from 'node:assert/strict';
-const {assignment,audit,traffic,desk,detail,contribution:c,workbench:w,signals:s,utils:u}=await loadReview();
+const {cockpit,assignment,audit,traffic,desk,detail,contribution:c,workbench:w,signals:s,utils:u}=await loadReview();
 // Frozen local acceptance set. Only the script is tracked, never the source or review rows.
 const root=process.argv.slice(2).find(arg=>!arg.startsWith('--'))||process.cwd();
 const table=k=>JSON.parse(z.gunzipSync(fs.readFileSync(path.join(root,'.tmp-telos',k+'.gz'))));
@@ -14,7 +14,7 @@ const targets=table('targets').filter(r=>r.month==='2026-12');
 const weekly=traffic.enrichTraffic(table('weekly'),index,'week','2026-12-12');
 const now=weekly.filter(r=>r.date==='2026-12-06'),prev=weekly.filter(r=>r.date==='2026-11-29');
 const start='2026-12-06',end='2026-12-12';
-const data={current:u.aggregateData(now),currentRows:now,comparable:prev,yearRows:[],through:new Date(2026,11,12),dayCount:7,hasCoverage:true,
+const data={grain:'week',current:u.aggregateData(now),currentRows:now,comparable:prev,yearRows:[],through:new Date(2026,11,12),dayCount:7,hasCoverage:true,
 comparison:[{label:'环比',period:{start:new Date(2026,10,29),end:new Date(2026,11,5)},rows:prev,base:u.aggregateData(prev)},{label:'同比',period:{start:new Date(2025,11,7),end:new Date(2025,11,13)},rows:[],base:null}]};
 const products=s.queue(w.productList(now,prev),7,end);
 const mapping=assignment.currentAssignments(now);
@@ -70,14 +70,28 @@ for(const [parentId,childId,profit,volume,unit,fee,feeAmount] of sampleRef.paren
   assert.ok(evidence.includes(fee)&&evidence.includes(Math.abs(feeAmount/100).toLocaleString('en-US',{minimumFractionDigits:2})));
   console.log('verified weekly case',parentId,childId,fee,feeAmount/100);
 }
+for(const lens of Object.keys(cockpit.lenses)){
+  const {groups,total}=cockpit.cockpit(data,targets,start,end,lens);
+  for(const field of ['gross_profit','sales_amount','sales_quantity']){
+    assert.equal(cents(total.stats[field].actual),cents(data.current[field]));
+    assert.equal(cents(groups.reduce((sum,g)=>sum+(g.stats[field].actual??0),0)),cents(data.current[field]));
+  }
+  for(const g of groups){
+    const {sales_amount,gross_profit,gross_margin,ad_share}=g.stats;
+    if(sales_amount.actual>0){
+      assert.equal(gross_margin.actual,gross_profit.actual/sales_amount.actual);
+      assert.equal(ad_share.actual,g.current.reduce((v,r)=>v+r.ad_spend,0)/sales_amount.actual);
+    }
+  }
+}
 const times=[];
 const corrected=u.applyFbaFeeCorrection(now,true);
 console.log('raw and corrected',data.current.gross_profit,u.aggregateData(corrected).gross_profit);
 for(let i=0;i<12;i++){
   const before=performance.now();
-  const html=renderToStaticMarkup(React.createElement(desk.default,{view:'manage',data,targets,filters:{startDate:start,endDate:end},actions:[],issues:[],source:'本地'}));
+  const html=renderToStaticMarkup(React.createElement(desk.default,{view:'manage',data,targets,historySource:{weekly},filters:{startDate:start,endDate:end,countries:[],shops:[],brands:[],managers:[],subCategories:[],parentAsins:[],childAsins:[],productNames:[]},actions:[],issues:[],source:'本地'}));
   times.push(Math.round(performance.now()-before));
-  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('序时达成')&&html.includes('原表暂算'));
+  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('达成率')&&html.includes('销售额趋势')&&html.includes('role="slider"')&&html.includes('原表暂算'));
 }
 const by=k=>c.breakdown(data,targets,k,'gross_profit',start,end);
 const amount=g=>g.reduce((v,r)=>v+(r.actual||0),0);

@@ -128,7 +128,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
             >
                 <span className="flex min-w-0 items-center gap-2">
                     <CalendarRange className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                    <span className="whitespace-nowrap font-mono text-xs font-semibold text-slate-100">{triggerText}</span>
+                    <span className="truncate">{triggerText}</span>
                 </span>
                 <span className="shrink-0 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
                     {modeLabel(periodMode)}
@@ -136,7 +136,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
             </button>
 
             {open && (
-                <div className="tl-picker absolute top-full left-0 z-[60] mt-2 flex w-[280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:w-[520px] sm:flex-row">
+                <div className="tl-picker absolute top-full left-0 z-[60] mt-2 flex w-[280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:w-[616px] sm:flex-row">
                     {/* 左栏：粒度 + 快捷区间 */}
                     <div className="flex shrink-0 gap-1 border-b border-slate-100 p-2 sm:w-32 sm:flex-col sm:border-b-0 sm:border-r">
                         <div className="flex gap-1 sm:flex-col sm:gap-0.5">
@@ -166,7 +166,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                     </div>
 
                     {/* 右栏：双月日历 */}
-                    <div className="flex-1 p-3">
+                    <div className="min-w-0 flex-1 p-3">
                         <div className="mb-2 flex items-center justify-between">
                             <button type="button" onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 2, 1))} className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700" aria-label="往前两个月">
                                 <ChevronLeft className="h-4 w-4" />

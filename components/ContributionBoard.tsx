@@ -2,7 +2,7 @@ import './operating-desk.css';
 import './contribution.css';
 import React,{useMemo,useState} from 'react';
 import {ChevronRight,ChevronLeft,ArrowDownUp,Download,ArrowUpRight,ChevronDown} from 'lucide-react';
-import {breakdown,summaryRows,sumRows,comparisonAt,dimensions,identity,measures,profitDrivers,groupProfitDrivers,progress,reconcile,type AnalysisData,type Contribution,type Dimension,type Measure} from '../utils/contribution';
+import {breakdown,sumRows,comparisonAt,dimensions,identity,measures,profitDrivers,groupProfitDrivers,reconcile,type AnalysisData,type Contribution,type Dimension,type Measure} from '../utils/contribution';
 import type {TargetRow} from '../types';
 import type {Diagnosis} from '../utils/signals';
 import {formatDate} from '../utils';
@@ -32,53 +32,12 @@ export const amount=(v:number|null,field:Measure='gross_profit',signed=false)=>v
     (v<-.00499?'−':signed&&v>.00499?'+':'')+(field==='sales_quantity'?'':'$')+moneyFormat.format(Math.abs(v));
 export const percent=(v:number|null,signed=false)=>v==null?'—':(v>0&&signed?'+':'')+(v*100).toFixed(1)+'%';
 export const tone=(v:number|null)=>v==null||Math.abs(v)<.005?'':v<0?'od-bad':'od-good';
-const short=(date:Date)=>formatDate(date).slice(2).replaceAll('-','/');
 function ChangeCell({value,field}:{value:ReturnType<typeof comparisonAt>;field:Measure}){
     return <span className={field==='ad_spend'?'':tone(value?.delta)}>{amount(value?.delta,field,true)}
         {value&&<small>{value.rate==null?'基期为零':percent(value.rate,true)}</small>}</span>;
 }
 const targetPeriod=(data:AnalysisData)=>data.through?formatDate(data.through):'';
 
-export function CombinedSummary({data,start,finish,targets,field,setField}:{
-    data:AnalysisData;start:string;finish:string;targets:TargetRow[];field:Measure;setField?:(k:Measure)=>void
-}){
-    const end=targetPeriod(data);
-    const daysLeft=Math.max(0,(Date.parse(finish)-Date.parse(end))/86400000);
-    const summary=useMemo(()=>summaryRows(data,targets,start,finish,end),[targets,data,start,finish,end]);
-    const flagged=[...new Set((Object.keys(measures) as Measure[]).flatMap(k=>summary[k].conflicts))];
-    const period=(key:Measure)=>summary[key].total;
-    return <section className="cx-summary od-panel" aria-label="目标与同环比">
-        <div className="cx-summary-row cx-labels"><span>经营指标</span><span>本期实际</span><span>周期目标</span><span>序时应达</span><span>序时达成</span><span>序时差额</span>
-            {data.comparison.map(c=><span key={c.label}>{c.daily?'日均':''}{c.label}<small>{short(c.period.start)}–{short(c.period.end)}</small></span>)}</div>
-        {(['gross_profit','sales_amount','sales_quantity','ad_spend'] as Measure[]).map(k=>{
-            const {actual:cur,total:plan,expected:expect,conflicts,changes}=summary[k];
-            const {gap,rate}=progress(cur,expect);
-            return <div key={k} className="cx-summary-row" data-active={field===k}>
-                {setField?<button className="cx-label" aria-pressed={field===k} onClick={()=>setField(k)}>{measures[k]}<ChevronRight size={13}/></button>:<b>{measures[k]}</b>}
-                <b data-key="本期实际">{amount(cur,k)}</b>
-                <span data-key="周期目标">{amount(plan,k)}{!!conflicts.length&&<small>原表暂算</small>}</span>
-                <span data-key="序时应达">{amount(expect,k)}</span>
-                <span data-key="序时达成">{percent(rate)}</span>
-                <span data-key="序时差额" className={k==='ad_spend'?'':tone(gap)}>{amount(gap,k,true)}</span>
-                {data.comparison.map((c,i)=><div key={c.label} data-key={(c.daily?'日均':'')+c.label}><ChangeCell field={k} value={changes[i]}/></div>)}
-            </div>;
-        })}
-        <div className="cx-foot"><span>毛利率 <b>{percent(data.current.sales_amount>0?data.current.gross_profit/data.current.sales_amount:null)}</b></span>
-            <span>周期毛利达成 <b>{percent(data.hasCoverage?progress(summary.gross_profit.actual,period('gross_profit')).rate:null)}</b></span>
-            {data.hasCoverage&&data.currentRows.length>0&&daysLeft>0 && period('gross_profit')!=null&&<span>剩余日均需 <b>{amount(Math.max(0,period('gross_profit')-data.current.gross_profit)/daysLeft)}</b></span>}
-            <span>{!data.hasCoverage?'覆盖不足，暂停达成与对比':!targets.length?'暂无匹配目标':period('gross_profit')==null?'目标月份或指标不完整':'广告达成为预算使用率'}</span>
-            <span>— 缺少可比数据</span>
-            <details><summary>对比口径</summary>
-                <small>实际 {start} 至 {end||'待核'} · 序时应达按各月目标和已过自然日计算。非正目标只列差额。</small>
-                {data.comparison.map(c=><small key={c.label}>{c.label} · {formatDate(c.period.start)} 至 {formatDate(c.period.end)} · {!c.base?'基期不足':c.daily?'整月归档，只对比日均':'同期合计'}</small>)}
-                <small>变化率 = 差额 ÷ 基期绝对值。基期为零时只列增减额。</small>
-            </details>
-            {!!flagged.length&&<details><summary>目标待核 · {flagged.length} 组</summary>
-                <p>总览沿用原表合计。存在多行目标或父子重叠的分组暂停计算相应达成与差额。</p>
-                {flagged.map(label=><small key={label}>{label}</small>)}</details>}
-        </div>
-    </section>;
-}
 const sortNames=['环比减少','环比增加','序时差额','同比减少','本期最高'];
 function sortable(v:number|null){return v??Infinity}
 function orderValue(g:Contribution,sort:number){
@@ -95,9 +54,9 @@ function exportGroups(groups:Contribution[],dimension:Dimension,field:Measure,da
     a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 
-type Props={data:AnalysisData;targets:TargetRow[];products:Diagnosis[];start:string;finish:string;
-    version:string;open:(p:Diagnosis)=>void;follow:(p:Diagnosis)=>void;tracked:(p:Diagnosis)=>boolean;compact?:boolean};
-export default function ContributionBoard({data,targets,products,start,finish,version,open,follow,tracked,compact}:Props){
+type Props={key?:string;data:AnalysisData;targets:TargetRow[];products:Diagnosis[];start:string;finish:string;
+    version:string;open:(p:Diagnosis)=>void;follow:(p:Diagnosis)=>void;tracked:(p:Diagnosis)=>boolean};
+export default function ContributionBoard({data,targets,products,start,finish,version,open,follow,tracked}:Props){
     const [expanded,setExpanded]=useState(false);
     const evidence=React.useRef<HTMLElement>(null);
     const lastSelection=React.useRef<HTMLButtonElement>(null);
@@ -164,10 +123,11 @@ export default function ContributionBoard({data,targets,products,start,finish,ve
         ?groupProfitDrivers(selected,data.comparison[0].daily):null,[selected,field,by,data]);
     const driver=item&&!data.comparison[0].daily?profitDrivers(item.current,item.previous):null;
     return <div className="cx-wrap">
-        {!compact&&<CombinedSummary {...{data,start,finish,targets,field}} setField={k=>{setField(k);reset(by)}}/>}
         <div className={expanded?"cx-split":"cx-split cx-wide"}>
             <section className="od-panel cx-table">
-                <header><h2>{measures[field]}贡献</h2>
+                <header><select value={field} aria-label="贡献指标" onChange={e=>{setField(e.target.value as Measure);reset(by)}}>
+                    {(Object.keys(measures) as Measure[]).map(k=><option key={k} value={k}>{measures[k]}贡献</option>)}
+                </select>
                     <div className="od-controls od-dims">
                     {(Object.keys(dimensions) as Dimension[]).map(d=><button key={d} aria-pressed={by===d} onClick={()=>goLevel(d)}>{dimensions[d]}</button>)}
                     </div>

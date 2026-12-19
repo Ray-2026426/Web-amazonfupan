@@ -8,6 +8,7 @@ import type { ActionItem, BusinessIssue, DataRow, FilterState, TargetRow } from 
 import { resolveProductImage, amazonImageUrl, type ProductImageLookup, formatDate } from '../utils';
 import { activeIssues, phase, productList, trafficReady, type TaskDraft } from '../utils/workbench';
 import './operating-desk.css';
+import ManagementCockpit,{useCockpitControls} from './ManagementCockpit';
 import ContributionBoard from './ContributionBoard';
 import {breakdown,type Contribution,type AnalysisData} from '../utils/contribution';
 import type {InventoryRow, RefundRow, ReviewRow, SearchTermRow} from '../types';
@@ -44,6 +45,7 @@ function ProductPhoto({row,lookup}:{row:DataRow;lookup?:ProductImageLookup}){
 }
 
 type DeskProps = {
+    historySource?:import('./CockpitTrend').HistorySource;
     firstScreen?:React.RefObject<boolean>;
     imageLookup?:ProductImageLookup;
     view:'manage'|'operate'|'tasks'|'diagnose';
@@ -244,9 +246,10 @@ function loadViews():PersonalView[]{
     }catch{}
     return [];
 }
-export default function OperatingDesk({firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
+export default function OperatingDesk({historySource,firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,actions,issues,drill,create,update,showTasks,taskFocus,importTraffic,hasTraffic}:DeskProps) {
     const version=source+' · USD · '+(corrected?'毛利加回国际运费':'领星原始毛利');
     const reportVersion=version+(data?.basis?' · 按当前归属':' · 按当时归属');
+    const cockpitControls=useCockpitControls();
     const [grouped,setGrouped]=useState(false);
     const [saved,setSaved]=useState(loadViews);
     const [naming,setNaming]=useState(false);
@@ -290,7 +293,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
         return queue(productList(data.currentRows,data.comparable),data.dayCount,end,
           store?key=>periodJournal(readJournal(key),filters.startDate,end,version):undefined);
     },[data,end,revision,version,filters.startDate]);
-    const metrics=useMemo(()=>new Map(data&&(view==='diagnose'||!grouped||detailId)?
+    const metrics=useMemo(()=>new Map(data&&(view==='diagnose'||view==='operate'&&!grouped||detailId)?
         breakdown(data,targets,'child_asin','gross_profit',filters.startDate,end).map(g=>[g.id,g]):[]),
         [data,targets,filters.startDate,end,view,grouped,!!detailId]);
     const saveViews=(items:PersonalView[])=>{
@@ -387,15 +390,16 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
             <div className="od-between"><small>{r.shop_name}</small><button className="od-link" onClick={()=>follow(p,s)}>{tracked(p,s)?'查看行动':'跟进'} →</button></div>
         </article>
     })}</div>;
-    const board=<ContributionBoard data={data} targets={targets} products={all} start={filters.startDate} finish={filters.endDate}
-        open={setDetail} follow={p=>follow(p,p.signals[0])} tracked={p=>!!tracked(p,p.signals[0])} version={reportVersion} compact={view==='operate'}/>;
+    const boardProps={data,targets,products:all,open:setDetail,follow:(p:Diagnosis)=>follow(p,p.signals[0]),
+        tracked:(p:Diagnosis)=>!!tracked(p,p.signals[0]),version:reportVersion};
     const queues=[['毛利下降',all.filter(p=>p.delta!=null&&p.delta<0).length,'毛利减少'],['库存',portfolio['库存'],'可售天数'],['数据',portfolio['数据'],'广告花费'],['机会',portfolio['机会'],'毛利增加'],['低样本',all.filter(p=>matches(p,'低样本')).length,'广告花费']] as const;
     return <div className="od">
         {data.basis&&<div className="od-alert" role="status">
             <b>按当前归属</b><span>对比期调整 {data.basis.changed} 个店铺商品 · {data.basis.ambiguous} 个归属不全或有冲突 · {data.basis.unmatched} 个缺本期映射。无法确认的字段保留原值。</span></div>}
         {detailId&&!detail&&<div className="od-alert" role="status">当前范围没有该商品的诊断记录，请核对日期和店铺。<button onClick={()=>setDetail(null)}>关闭</button></div>}
         {view==='manage'?<>
-            {board}
+            <ManagementCockpit {...boardProps} controls={cockpitControls} filters={filters} corrected={corrected} source={historySource}/>
+            <h3>全部筛选结果 · 预警与行动</h3>
             <div className="cx-queues od-panel">
                 {queues.map(([name,count,sort])=><button key={name} onClick={()=>{go(name);setOrder(sort)}}>{name}<strong>{count}</strong><ChevronRight size={14}/></button>)}
                 <button onClick={()=>showTasks()}>已逾期 <strong>{overdue}</strong><ChevronRight size={14}/></button>
@@ -416,7 +420,7 @@ export default function OperatingDesk({firstScreen,source,restoreScope,corrected
                 <button aria-pressed={grouped} onClick={()=>setGrouped(true)}>按父体分析</button>
                 <button aria-pressed={!grouped} onClick={()=>setGrouped(false)}>子体明细</button>
             </div><small>{version} · {period}</small></div>}
-            {view==='operate'&&grouped?board:<section className="od-panel od-operations">
+            {view==='operate'&&grouped?<ContributionBoard {...boardProps} start={filters.startDate} finish={filters.endDate}/>:<section className="od-panel od-operations">
             <header><div><h2>店铺商品 <span className="od-total">{num(all.length)}</span></h2><small>{period}　·　流量可用 {coverage.ready}　双排名 {ranked}　评分 {coverage.rated}　领星匹配 {coverage.matched}</small>
                 {section==='体验质量'&&<small>按站点和 ASIN 匹配，可能跨店。低星为去重样本中的 1–3 星，缺样本留空。</small>}
                 {section==='供给与库存' && <small>{data.stockDate?'库存快照 '+data.stockDate+' · 匹配 '+all.filter(p=>p.row.stockFromInventory).length+' / '+all.length+'，其余沿用业绩表':'库存取业绩表期末值'}</small>}</div>

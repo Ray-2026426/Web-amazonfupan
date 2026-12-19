@@ -1,17 +1,7 @@
 .cx-wrap,.cx-evidence,.cx-child-list,.cx-detail{display:grid;gap:var(--tl-gap);min-width:0}
-.cx-summary{overflow-x:auto}
-.cx-summary-row{min-width:920px}
 .cx-split{display:grid;grid-template-columns:minmax(0,2.18fr) minmax(294px,1fr);gap:var(--tl-gap);align-items:start}
 .cx-wrap .od-panel,.cx-detail>*{min-width:0}
-.cx-summary-row{display:grid;grid-template-columns:1.05fr 1.12fr 1fr 1fr .85fr 1fr 1fr 1fr;gap:10px;padding:7px 16px;text-align:right;align-items:center;font-size:13px;border-bottom:1px solid var(--border)}
-.cx-summary-row>:first-child{text-align:left}
-.cx-summary-row small,.cx-table td small{font-size:11.5px;line-height:1.3}
-.cx-summary-row[data-active=true]{background:var(--wash)}
-.cx-summary-row[data-active=true] b{font-size:19px;letter-spacing:-.4px}
-.cx-summary-row .cx-label{font-weight:600;justify-content:space-between;text-align:left}
-.cx-summary-row .cx-label:hover,.cx-summary-row .cx-label[aria-pressed=true]{color:var(--accent);background:transparent}
-.cx-labels{font-size:12px;background:var(--soft);color:var(--sub);font-weight:550}
-.cx-labels small{display:inline-block;margin-left:5px;font-weight:400}
+.cx-table td small{font-size:11.5px;line-height:1.3}
 .cx-foot,.cx-tools,.cx-queues,.cx-pager,.cx-tools label,.cx-current,.cx-bridge{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;font-size:12px}
 .cx-foot{padding:9px 16px;color:var(--sub)}
 .cx-foot b{color:var(--ink)}
@@ -62,28 +52,18 @@
 .od .od-detail header{top:0;padding:16px 0}
 .od dialog::backdrop{backdrop-filter:none}
 html[data-table-density=compact] .cx-table td{padding-block:5px}
-html[data-table-font=lg] .cx-table table,html[data-table-font=lg] .cx-summary-row:not(.cx-labels){font-size:15px}
+html[data-table-font=lg] .cx-table table{font-size:15px}
 html[data-table-font=sm] .cx-table table{font-size:12px}
 @container(max-width:1040px){
   .cx-split{grid-template-columns:minmax(0,1fr)}
   .cx-evidence{position:static;max-height:none}
   .cx-child-list{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .cx-summary-row{padding:7px 12px;gap:6px}
 }
 @container(max-width:790px){
-  .cx-summary-row{grid-template-columns:repeat(4,minmax(0,1fr));min-width:0;text-align:left;padding:12px;gap:8px;font-size:12px}
-  .cx-summary-row [data-key]::before{content:attr(data-key);display:block;color:var(--sub);font-size:11px;font-weight:400}
-  .cx-summary-row .cx-label{align-self:start;justify-content:flex-start}
-  .cx-summary-row[data-active=true] b{font-size:14px}
-  .cx-labels{display:none}
-  .cx-summary-row>*{overflow-wrap:anywhere}
   .cx-foot span:last-child{margin-left:0}
   .cx-table td:first-child :is(button,small){max-width:120px}
 }
 @container(max-width:620px){
-  .cx-summary-row{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .cx-summary-row>:first-child{grid-column:span 2}
-  .cx-summary-row>b[data-key]{text-align:right}
   .cx-table .od-scroll{max-height:460px}
   .cx-table table,.cx-table tbody{display:block;min-width:0}
   .cx-table thead{display:none}
@@ -120,7 +100,6 @@ html[data-table-font=sm] .cx-table table{font-size:12px}
 .od .cx-detail tr[data-selected=true] td{background:var(--wash)}
 .cx-foot summary{cursor:pointer;color:var(--accent)}
 .cx-foot details[open]{flex-basis:100%;max-height:170px;overflow:auto}
-.cx-summary-row{overflow-wrap:anywhere}
 .od .od-products td .cx-jump{margin-left:auto;font-variant-numeric:tabular-nums}
 .od .od-products td .cx-jump:hover{color:var(--accent);text-decoration:underline}
 .od .od-products .cx-photo{display:flex;gap:8px;align-items:center}
@@ -149,10 +128,6 @@ html[data-table-font=sm] .cx-table table{font-size:12px}
 @container(max-width:1040px){.od .cx-back{display:flex}.cx-evidence{scroll-margin-top:12px}}
 .cx-split.cx-wide{grid-template-columns:minmax(0,1fr)}
 .cx-evidence[hidden]{display:none}
-.cx-labels small{display:block;margin-left:0;font-size:11px}
-.cx-labels>span:nth-last-child(-n+2){font-variant-numeric:tabular-nums}
-.cx-summary-row[data-active=true]>b{font-size:clamp(18px,1.9cqw,27px)}
-@container(max-width:790px){.cx-summary-row[data-active=true]>b{font-size:15px}}
 @container(min-width:1550px){.cx-split:not(.cx-wide){grid-template-columns:minmax(0,2fr) minmax(365px,1fr)}.cx-evidence{gap:14px;padding:20px}}
 @media(prefers-reduced-motion:reduce){.od *{scroll-behavior:auto;transition:none}}
 

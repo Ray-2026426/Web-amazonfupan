@@ -8,6 +8,7 @@ export type Comparison = {
   label:string; daily:boolean; period:{start:Date;end:Date}; base:AggregatedData|null; rows:DataRow[];
 };
 export type AnalysisData = {
+  grain?:import('../types').PeriodMode;
   mode?:import('../types').PeriodMode;
   basis?:{changed:number;ambiguous:number;unmatched:number;original:(r:DataRow)=>DataRow};
   current:AggregatedData; currentRows:DataRow[]; comparable:DataRow[]; yearRows:DataRow[];
@@ -82,7 +83,7 @@ export function comparisonAt(actual:number|null, base:number|null, c:Comparison,
   return change(actual,base,c.daily?days:1,c.daily?span:1);
 }
 type Bucket={id:string; name:string; current:DataRow[]; previous:DataRow[]; annual:DataRow[]; plans:TargetRow[]};
-export const sumRows=(rows:DataRow[],field:Measure)=>rows.length && rows.every(r=>Number.isFinite(r[field])&&!r.missing_fields?.includes(field))?rows.reduce((s,r)=>s+r[field],0):null;
+export const sumRows=(rows:Pick<DataRow,Measure|'missing_fields'>[],field:Measure)=>rows.length && rows.every(r=>Number.isFinite(r[field])&&!r.missing_fields?.includes(field))?rows.reduce((s,r)=>s+r[field],0):null;
 export function summaryRows(data:AnalysisData,targets:TargetRow[],start:string,finish:string,end:string) {
   return Object.fromEntries((Object.keys(measures) as Measure[]).map(k=>{
     const actual=sumRows(data.currentRows,k);

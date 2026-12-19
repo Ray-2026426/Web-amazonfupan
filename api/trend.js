@@ -1,4 +1,29 @@
-import { respond, fetchTable } from '../serverless/supabase.js';
+import { respond, fetchTable, isValidDate } from '../serverless/supabase.js';
+
+// 周/月归档没有日曲线。一次取回短区间中画图需要的字段，维度字典供前端切组复用。
+async function deskSeries(url, res) {
+  const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+  if (!isValidDate(from) || !isValidDate(to) || from > to || Date.parse(to) - Date.parse(from) > 30 * 86400000)
+    return res.status(400).json({message:'日趋势最多查询 31 天'});
+  const fields = ['country','shop_name','brand','manager','sub_category','parent_asin','asin','product_name'];
+  let total;
+  const rows = await fetchTable('fact_daily', [
+    ['select', [...fields,'date','sales_amount','sales_quantity','gross_profit','ad_spend','fba_international_fee'].join(',')],
+    ['date','gte.'+from], ['date','lte.'+to], ['currency','eq.'+(process.env.LINGXING_CURRENCY||'USD')],
+    ['order','date.asc,sid.asc,asin.asc'],
+  ], 60000, {rejectIfOverflow:true, onTotal:n=>{total=n}});
+  if (total != null && total !== rows.length) throw Error('日趋势分页不完整');
+  const ids = new Map(), dimensions = [];
+  const points = rows.map(row=>{
+    const values = fields.map(k=>row[k]), key = JSON.stringify(values);
+    if (!ids.has(key)) {
+      ids.set(key,dimensions.length);
+      dimensions.push(Object.fromEntries(fields.map((k,i)=>[k==='asin'?'child_asin':k, values[i]])));
+    }
+    return [ids.get(key),row.date,row.sales_amount,row.sales_quantity,row.gross_profit,row.ad_spend,row.fba_international_fee];
+  });
+  return res.status(200).json({dimensions,points});
+}
 
 /**
  * 趋势数据（服务端按月/周聚合）。
@@ -20,6 +45,7 @@ export default function handler(req, res) {
   return respond(req, res, async () => {
     const url = new URL(req.url || '/', 'https://localhost');
     const rawMode = url.searchParams.get('mode');
+    if (rawMode === 'desk') return deskSeries(url,res);
     const mode = rawMode === 'week' ? 'week' : rawMode === 'day' ? 'day' : 'month';
 
     if (mode === 'day') {

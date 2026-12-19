@@ -372,7 +372,9 @@ const App: React.FC = () => {
 
   /** 趋势用的长历史（服务端按日/周/月聚合）：点开趋势时不再只有当前区间 */
   const [trendHistory, setTrendHistory] = useState<{ day: DataRow[]; month: DataRow[]; week: DataRow[] }>({ day: [], month: [], week: [] });
-  const hasCloudRows = Boolean(cloudRowsRange);
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  // 驾驶台使用可分组的短期明细，长序列仅在报表和详情需要时加载。
+  const hasCloudRows = Boolean(cloudRowsRange) && (homeView==='overview'||detailModalOpen);
   useEffect(() => {
     if (!CLOUD_ENABLED || !cloudToken || !cloudConnected || !hasCloudRows || dataSource !== "cloud") return;
     let cancelled = false;
@@ -409,7 +411,6 @@ const App: React.FC = () => {
   }), [trendHistory, addBackFbaFee]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Modal States
-  const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [detailType, setDetailType] = useState<'PL' | 'Traffic' | 'Inventory'>('PL');
   
   const [refundModalOpen, setRefundModalOpen] = useState(false);
@@ -1003,6 +1004,7 @@ const App: React.FC = () => {
   }, []);
   const desk=(
                             <OperatingDesk firstScreen={firstScreen} imageLookup={productImageLookup} view={homeView==='overview'?'manage':homeView} data={processedData} targets={periodTargets}
+                                historySource={{monthly:displayPerformanceData,weekly:displayWeeklyData,token:useCloudData?cloudToken:undefined,refresh:cloudRefreshTick}}
                                 source={useCloudData?'云端':'本地'} corrected={addBackFbaFee} inventory={processedData?.invRows||[]}
                                 reviews={reviewData} refunds={refundData} terms={searchTermData}
                                 importTraffic={importTraffic} hasTraffic={!!traffic} filters={filters} issues={businessIssues} actions={businessActions}
@@ -1201,16 +1203,24 @@ const App: React.FC = () => {
                 <div className="tl-page" data-view={homeView}>
                     <div className="tl-pagehead">
                         <div>
-                        <h1>{reportsOnly||homeView==='overview'?'标准报表':workspaces[homeView].title}</h1>
-                        <p className="tl-purpose">{
+                        <h1>{reportsOnly||homeView==='overview'?'标准报表':homeView==='manage'?'经营驾驶台':workspaces[homeView].title}</h1>
+                        {homeView!=='manage'&&<p className="tl-purpose">{
                             reportsOnly || homeView==='overview' ? '按表格查看业绩、流量和库存明细。'
-                            : homeView==='manage' ? '先看整体赚没赚钱，再看差在哪些父体和负责人。'
                             : homeView==='operate' ? '按商品查找问题，并建立跟进。'
                             : homeView==='diagnose' ? '从异常、毛利变化、指标和库存四个角度看问题。'
                             : '跟进已经建立的行动，并核对结果。'
-                        }</p>
+                        }</p>}
                         </div>
                         <div className="tl-stamp">
+                            {homeView==='manage'&&effectiveCutoff&&useCloudData&&[7,30].map(n=><button key={n} className="tl-review-week" onClick={()=>{
+                                const d=new Date(effectiveCutoff+'T00:00:00');
+                                d.setDate(d.getDate()-n+1);
+                                changeRange(formatDate(d),effectiveCutoff,'day');
+                            }}>近 {n} 天</button>)}
+                            {homeView==='manage'&&effectiveCutoff&&<button className="tl-review-week" onClick={()=>{
+                                const d=new Date(effectiveCutoff+'T00:00:00');
+                                changeRange(formatDate(new Date(d.getFullYear(),d.getMonth()-5,1)),formatDate(new Date(d.getFullYear(),d.getMonth()+1,0)),'month');
+                            }}>近 6 个月</button>}
                             {homeView==='manage'&&effectiveCutoff&&<button className="tl-review-week" onClick={()=>{
                                 const anchor=new Date(effectiveCutoff+'T00:00:00');
                                 if(anchor.getDay()!==6)anchor.setDate(anchor.getDate()-anchor.getDay()-1);

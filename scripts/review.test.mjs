@@ -6,10 +6,11 @@ import { loadReview } from './review-sample.mjs';
 import { salesCheck, fetchByShop, valueOfAmount } from './sync/sales-checks.mjs';
 import { asDataRow } from '../serverless/supabase.js';
 import { toDataRow, aggregateRows } from './sync/mapper.mjs';
+import trendHandler from '../api/trend.js';
 import dataHandler from '../api/data.js';
 import coverageHandler from '../api/coverage.js';
 
-const {assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
+const {cockpit:cp,cloud,board,assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
 const start='2026-12-01', finish='2026-12-31';
 const row=(g,child='A',parent='P',other={})=>({child_asin:child,parent_asin:parent,country:'美国',shop_name:'甲',currency:'USD',sid:'1',
   gross_profit:g,sales_quantity:10,sales_amount:100,ad_spend:0,sessions:60,sessions_status:'reported',order_quantity:5,manager:'运营',
@@ -41,12 +42,15 @@ test('冻结样例 · 四父九子，实际、环比、目标缺口按分独立�
   assert.equal(rec.gain,400);
   assert.equal(rec.loss,-2240);
 });
-test('同一行同时呈现序时达成、环比和同比，管理页与商品页均可在 Node 渲染',()=>{
+test('驾驶台卡片同时呈现目标达成、环比和同比，管理页与商品页均可在 Node 渲染',()=>{
   const manage=render(desk.default,{view:'manage',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
-  const row=manage.split('class="cx-summary-row"')[1];
-  assert.match(row,/毛利额.*12,480.*14,000.*序时达成.*89.1%.*序时差额.*1,520.*环比.*1,840.*同比/);
-  assert.match(manage,/展开证据/);
-  assert.match(manage,/展开变体/);
+  const cards=manage.split('class="cp-kpi od-panel"').slice(1).map(x=>x.split('</button>')[0]);
+  assert.equal(cards.length,5);
+  assert.match(cards[2],/毛利额.*12,480.*14,000.*达成率.*89.1%.*差额.*1,520.*1,840.*环比.*12.8%.*同比/);
+  assert.match(manage,/二级类目 × 站点.*站点 × 父体.*销售额趋势.*站点构成.*站点对比.*贡献明细与导出/);
+  const details=render(board.default,{data,targets,products:[],start,finish});
+  assert.match(details,/展开证据/);
+  assert.match(details,/展开变体/);
   assert.doesNotMatch(manage,/NaN|Infinity|距计划|较上周/);
   const operate=render(desk.default,{view:'operate',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
   assert.match(operate,/店铺商品/);
@@ -381,4 +385,97 @@ test('转化改善需有新增毛利、库存保护和可复核退款口径',()=
   assert.equal(opportunity(base.map(r=>({...r,refund_cost:15}))),false);
   assert.equal(opportunity(base.map(r=>({...r,missing_fields:['refund_cost']}))),false);
   assert.equal(opportunity(base.map(r=>({...r,fba_sellable_qty:1}))),false);
+});
+
+
+test('五个视角按组合键聚合，站点、父体和类目互不串组，保留仅目标和仅历史对象',()=>{
+  const a=row(30,'A','P',{brand:'B',sub_category:'小类',ad_spend:12});
+  const b={...a,child_asin:'B',country:'英国',manager:'乙',sales_amount:300,ad_spend:8};
+  const old={...a,manager:'旧',country:'加拿大'};
+  const t={...a,month:'2026-12',sales_amount_target:500,gross_profit_target:100,ad_spend_target:50,sales_quantity_target:25};
+  const d=make([a,b],[old],[a]);
+  for(const lens of Object.keys(cp.lenses)){
+    const {total,groups}=cp.cockpit(d,[t],start,finish,lens);
+    within(total.stats.gross_margin.actual,.15);
+    within(total.stats.ad_share.actual,.05);
+    within(total.stats.gross_margin.full,.2);
+    within(cp.attainment('ad_share',total.stats.ad_share.actual,total.stats.ad_share.full),2);
+    within(total.stats.ad_share.changes[1].display,-.07);
+    within(total.stats.gross_margin.changes[0].display,-.15);
+    within(total.stats.sales_amount.changes[0].display,3);
+    assert.equal(groups.reduce((v,g)=>v+(g.stats.sales_amount.actual??0),0),400);
+    if(lens==='brand')assert.equal(groups.length,1);
+    else {
+      assert.equal(groups.length,3);
+      const usa=groups.find(g=>cp.inGroup(a,lens,g.id));
+      assert.equal(usa.stats.sales_amount.full,500);
+      assert.equal(usa.stats.sales_amount.actual,100);
+      assert.equal(usa.stats.sales_amount.changes[0],null);
+      assert.equal(groups.find(g=>cp.inGroup(old,lens,g.id)).stats.sales_amount.actual,null);
+    }
+  }
+  const only=cp.cockpit(d,[{...t,brand:'待售'}],start,finish,'brand').groups.find(g=>g.name==='待售');
+  assert.equal(only.stats.sales_amount.actual,null);
+  assert.equal(only.stats.sales_amount.pace,500);
+});
+test('驾驶台区分缺值、零值、日均回退与冲突暂算',()=>{
+  const d=make([row(20)],[row(60,'A','P',{sales_amount:300})]);
+  d.through=new Date(2026,11,10);d.dayCount=10;d.comparison[0].daily=true;
+  const plans=[plan(31),plan(62)];
+  const {total,groups}=cp.cockpit(d,plans,start,finish,'manager');
+  assert.equal(groups[0].conflicts.length,1);
+  assert.equal(groups[0].stats.gross_profit.pace,30);
+  assert.equal(groups[0].stats.gross_profit.full,93);
+  assert.equal(c.targetValue(plans,'gross_profit',start,finish),null);
+  within(total.stats.sales_amount.changes[0].before,10);
+  within(total.stats.gross_margin.changes[0].before,.2);
+  assert.equal(total.stats.ad_share.actual,0);
+  assert.equal(cp.attainment('ad_share',0,.1),null);
+  const incomplete=cp.cockpit({...d,hasCoverage:false},plans,start,finish,'manager');
+  assert.equal(incomplete.total.stats.sales_amount.changes[0],null);
+  const missing=make([row(10,'A','P',{missing_fields:['ad_spend']})],[]);
+  assert.equal(cp.cockpit(missing,[],start,finish,'overall').total.stats.ad_share.actual,null);
+  missing.currentRows[0].sales_amount=0;
+  assert.equal(cp.cockpit(missing,[],start,finish,'overall').total.stats.gross_margin.actual,null);
+});
+test('趋势日缺口断线，周日切周，跨月按真实天数摊目标，非日归档不伪造日线',()=>{
+  const rows=[row(10),row(30,'A','P',{date:'2026-12-03',sales_amount:300}),row(60,'A','P',{date:'2026-12-06'})];
+  const plans=[plan(310)];
+  const points=cp.series(rows,plans,start,'2026-12-06','day','gross_profit');
+  assert.deepEqual(points.map(p=>p.actual),[10,null,30,null,null,60]);
+  assert.equal(points[2].target,10);
+  assert.deepEqual(cp.series(rows,plans,start,'2026-12-06','week','gross_margin').map(p=>p.actual),[.1,.6]);
+  const split=cp.series([],plans,'2026-11-30','2026-12-03','month','gross_profit');
+  assert.deepEqual(split.map(p=>p.target),[null,30]);
+  const d=make(rows,[]);
+  assert.equal(cp.trendWindow({...d,grain:'month'},start,false).from,'2026-07-01');
+  assert.equal(cp.trendWindow({...d,grain:'month'},start,true).grain,'day');
+  const html=render(desk.default,{view:'manage',data:d,targets:plans,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'云端'});
+  assert.match(html,/role="slider".*销售额趋势/);
+  assert.doesNotMatch(html,/NaN|Infinity/);
+});
+test('驾驶台云端日趋势使用读权限和币种、限制查询跨度，维度字典回读后仍可筛选、修正和识别缺字段',async t=>{
+  const token='test-read-token-long-enough-for-views';
+  const env={DASHBOARD_READ_TOKEN:token,SUPABASE_URL:'https://example.supabase.co',SUPABASE_SECRET_KEY:'test-only',LINGXING_CURRENCY:'USD'};
+  const before={...process.env};Object.assign(process.env,env);
+  t.after(()=>{for(const k in env)if(before[k]===undefined)delete process.env[k];else process.env[k]=before[k]});
+  const items=[start,'2026-12-02'].map(date=>({...row(10),date,asin:'A',ad_spend:null,fba_international_fee:-2}));
+  let size;
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    if(url.startsWith('/api/trend')){
+      const res={setHeader(){},status(code){this.code=code;return this},json(body){size=body.dimensions?.length;return Response.json(body,{status:this.code})}};
+      return trendHandler({method:'GET',headers:{authorization:init.headers.Authorization},url},res);
+    }
+    assert.equal(new URL(url).searchParams.get('currency'),'eq.USD');
+    return Response.json(items);
+  });
+  const read=(to,key)=>cloud.fetchDeskDays(start,to,key,new AbortController().signal);
+  await assert.rejects(read(finish,''),/密码/);
+  await assert.rejects(read('2027-01-01',token),/31/);
+  const daily=await read(finish,token);
+  assert.equal(size,1);
+  assert.equal(daily[0].child_asin,'A');
+  assert.equal(cp.inGroup(daily[0],'siteParent',JSON.stringify(['美国','P'])),true);
+  assert.equal(u.applyFbaFeeCorrection(daily,true)[0].gross_profit,12);
+  assert.equal(c.sumRows(daily,'ad_spend'),null);
 });

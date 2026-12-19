@@ -758,7 +758,9 @@ export const hasPeriodCoverage = (rows: DataRow[], start: Date, end: Date, cutof
   return expected > through;
 };
 
-export const filterData = (data: DataRow[], period: { start: Date; end: Date }, filters: FilterState): DataRow[] => {
+export type ScopedRow = Pick<DataRow,'country'|'shop_name'|'brand'|'manager'|'sub_category'|'parent_asin'|'child_asin'|'product_name'|'date'>;
+export const filterData = (data: DataRow[], period: { start: Date; end: Date }, filters: FilterState) => filterScopedRows(data,period,filters);
+export const filterScopedRows = <T extends ScopedRow>(data: T[], period: { start: Date; end: Date }, filters: FilterState): T[] => {
   const startDateStr = formatDate(period.start);
   const endDateStr = formatDate(period.end);
 
@@ -907,7 +909,7 @@ export const initialInventoryAggregated: InventoryAggregated = {
  * 但计算毛利时又扣了一次，导致订单毛利偏低。勾选修正后，逐行把该费用的绝对值加回 gross_profit，
  * 后续所有聚合、趋势、达成率都会自动用修正后的值。
  */
-export const applyFbaFeeCorrection = (rows: DataRow[], enabled: boolean): DataRow[] => {
+export const applyFbaFeeCorrection = <T extends Pick<DataRow,'gross_profit'|'fba_international_fee'>>(rows: T[], enabled: boolean): T[] => {
     if (!enabled) return rows;
     return rows.map((row) => {
         const fee = Math.abs(Number(row.fba_international_fee) || 0);

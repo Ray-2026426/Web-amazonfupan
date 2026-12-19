@@ -37,6 +37,18 @@ export interface CloudFreshness {
 export const fetchCloudFreshness = (token: string, signal?: AbortSignal) =>
   request<CloudFreshness>('/api/freshness', token, signal);
 
+export async function fetchDeskDays(from:string, to:string, token:string, signal:AbortSignal) {
+  type Pack = {
+    dimensions:Omit<import('./utils').ScopedRow,'date'>[];
+    points:[number,string,number,number,number,number,number][];
+  };
+  const pack = await request<Pack>(`/api/trend?mode=desk&from=${from}&to=${to}`, token, signal);
+  return pack.points.map(([id,date,sales_amount,sales_quantity,gross_profit,ad_spend,fba_international_fee]) => {
+    if (!pack.dimensions[id] || date<from || date>to) throw Error('日趋势数据无效');
+    return {...pack.dimensions[id],date,sales_amount,sales_quantity,gross_profit,ad_spend,fba_international_fee};
+  });
+}
+
 export type CloudAggregate = {
   rows: number;
   sales_quantity: number;

@@ -11,6 +11,7 @@ export async function loadReview(includeCharts=false) {
   try {
     const load = file => server.ssrLoadModule('/'+file);
     return {
+      cockpit:await load('utils/cockpit.ts'), cloud:await load('cloudData.ts'),
       assignment:await load('utils/assignment.ts'), viewUrl:await load('components/viewUrl.ts'),
       audit:await load('utils/analysisExport.ts'), facts:await load('utils/productFacts.ts'),
       timings:await load('utils/timings.ts'), nav:await load('components/WorkspaceNav.tsx'),
