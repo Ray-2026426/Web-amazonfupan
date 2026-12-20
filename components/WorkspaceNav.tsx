@@ -1,18 +1,17 @@
 import React from 'react';
-import {ChartNoAxesCombined, ClipboardCheck, LayoutGrid, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, ScanSearch, SlidersHorizontal, X} from 'lucide-react';
+import {ChartNoAxesCombined, LayoutGrid, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, ScanSearch, X} from 'lucide-react';
 
 export const workspaces = {
     manage: { title:'经营总览', icon:LayoutGrid },
-    operate: { title:'商品分析', icon:PanelsTopLeft },
-    tasks: { title:'行动复盘', icon:ClipboardCheck },
+    operate: { title:'商品诊断', icon:PanelsTopLeft },
     overview: { title:'专题分析', icon:ChartNoAxesCombined },
     diagnose: { title:'专题分析', icon:ScanSearch },
 };
 type View=keyof typeof workspaces;
 
-export function WorkspaceNav({reportsOnly,active,select,toggle,desktop,collapsed,open,tasks,children}:{
+export function WorkspaceNav({reportsOnly,active,select,toggle,desktop,collapsed,open}:{
     reportsOnly?:boolean; active:View; select:(key:View)=>void; toggle:()=>void; desktop:boolean;
-    collapsed:boolean; open:boolean; tasks:number; children:React.ReactNode;
+    collapsed:boolean; open:boolean;
 }){
     const compact=desktop&&collapsed;
     const label=desktop?(compact?'展开菜单':'收起菜单'):'关闭菜单';
@@ -28,17 +27,14 @@ export function WorkspaceNav({reportsOnly,active,select,toggle,desktop,collapsed
                 <button className="tl-icon" onClick={toggle} aria-label={label} title={label} aria-expanded={!compact}><Toggle size={17}/></button>
             </div>
             <nav aria-label="经营视图">
-                {((reportsOnly?['overview']:['manage','operate','diagnose','tasks']) as View[]).map(k=>{
+                {((reportsOnly?['overview']:['manage','operate','diagnose']) as View[]).map(k=>{
                     const {icon:Icon}=workspaces[k];
                     const title=reportsOnly?'标准报表':workspaces[k].title;
                     return <button key={k} title={title} aria-label={title} aria-current={active===k||(active==='overview'&&k==='diagnose')?'page':undefined}
                         onClick={()=>select(k)}><Icon size={18}/>{!compact&&title}
-                        {!compact&&k==='tasks'&&tasks>0&&<span>{tasks}</span>}
                     </button>;
                 })}
-                {compact&&active!=='manage'&&<button title="展开筛选" aria-label="展开筛选" onClick={toggle}><SlidersHorizontal size={18}/></button>}
             </nav>
-            <div className="tl-filter-slot" hidden={compact}>{children}</div>
         </aside>
     </>;
 }

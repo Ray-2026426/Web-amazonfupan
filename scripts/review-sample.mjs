@@ -3,14 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
-export async function loadReview(includeCharts=false) {
+export async function withReviewModules(run) {
   // Node SSR only. Do not start an HTTP listener, open a browser, or load user credentials.
   const server = await createServer({configFile:false, envFile:false, appType:'custom',
     server:{middlewareMode:true,hmr:false,ws:false,watch:null}, esbuild:{jsx:'automatic'},
     optimizeDeps:{noDiscovery:true,include:[]}});
   try {
     const load = file => server.ssrLoadModule('/'+file);
-    return {
+    return await run(load);
+  } finally { await server.close(); }
+}
+
+export async function loadReview(includeCharts=false) {
+  return withReviewModules(async load=>({
+      ds:await load('utils/deskAnalysis.ts'), team:await load('utils/teamAnalysis.ts'), loader:await load('dataLoader.ts'),
+      management:await load('components/ManagementCockpit.tsx'),
       scope:await load('utils/workbenchScope.ts'), stock:await load('utils/stockDashboard.ts'), scopeUI:await load('components/WorkbenchScope.tsx'),
       cockpit:await load('utils/cockpit.ts'), cloud:await load('cloudData.ts'),
       assignment:await load('utils/assignment.ts'), viewUrl:await load('components/viewUrl.ts'),
@@ -20,8 +27,7 @@ export async function loadReview(includeCharts=false) {
       contribution:await load('utils/contribution.ts'), evidence:await load('utils/evidence.ts'),
       waterfall:includeCharts?await load('components/ProfitWaterfall.tsx'):null,board:await load('components/ContributionBoard.tsx'), utils:await load('utils.ts'),
       desk:await load('components/OperatingDesk.tsx'), detail:await load('components/ProductEvidence.tsx')
-    };
-  } finally { await server.close(); }
+  }));
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

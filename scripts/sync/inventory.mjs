@@ -6,12 +6,16 @@
  *   可售 / 预留 / 在途(已发/收货中/处理中) / 不可售 / 在库合计 / 可售天数 / 售罄率 / 总成本 / 图片
  */
 import {inventoryIdentity,distinctInventory} from './stock-identity.mjs';
-import { createClient } from '../lingxing-client.mjs';
+import {sourceArchive} from './source-archive.mjs';
+import {stockParams} from './report-params.mjs';
+import { createClient, getFieldClient } from '../lingxing-client.mjs';
 
 const BASE = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY || '';
 const DAY = process.argv.includes('--date') ? process.argv[process.argv.indexOf('--date') + 1] : null;
-const DATE = DAY || new Date(Date.now() - 86400000).toISOString().slice(0, 10); // 默认昨天
+const FIELDS_ONLY=process.argv.includes('--fields-only');
+if(FIELDS_ONLY && process.argv.includes('--upload'))throw Error('字段采集仅写本地，不能指定上传');
+const DATE = DAY || new Date(Date.now() - (FIELDS_ONLY?0:86400000)).toISOString().slice(0, 10);
 const PAGE = 200;
 
 const num = (value) => {
@@ -64,31 +68,9 @@ async function clearDate() {
     if (!response.ok) throw new Error(`清理旧数据失败 HTTP ${response.status}`);
 }
 
-const client = createClient({ intervalMs: 1300, verbose: true });
+const client = FIELDS_ONLY ? getFieldClient() : createClient({ intervalMs: 1300, verbose: true });
 
-/**
- * 领星库存明细里的库龄字段（字段名以 inv_age_*_days 为准），
- * 归一成前端使用的 8 个分桶；其它派生字段（如 0_to_90）忽略，避免重复计数。
- */
-const AGE_FIELDS = {
-    age_0_30: 'inv_age_0_to_30_days',
-    age_31_60: 'inv_age_31_to_60_days',
-    age_61_90: 'inv_age_61_to_90_days',
-    age_91_180: 'inv_age_91_to_180_days',
-    age_181_270: 'inv_age_181_to_270_days',
-    age_271_330: 'inv_age_271_to_330_days',
-    age_331_365: 'inv_age_331_to_365_days',
-    age_365_plus: 'inv_age_365_plus_days',
-};
-
-function ageRaw(item) {
-    const out = {};
-    for (const [bucket, field] of Object.entries(AGE_FIELDS)) {
-        const value = num(item?.[field]);
-        if (value) out[bucket] = value;
-    }
-    return Object.keys(out).length ? out : null;
-}
+import {inventorySnapshotFields} from '../../shared/source-fields.mjs';
 
 /** 领星库存接口偶发 code=500 内部错误：退避重试 3 次 */
 async function fetchStockPage(params, attempt = 1) {
@@ -104,12 +86,16 @@ async function fetchStockPage(params, attempt = 1) {
     }
 }
 
-const shops = (await client.call('get_my_sids', null)).list || [];
+const catalog = await client.call('get_my_sids', null);
+const shops = catalog.list;
+if(!Array.isArray(shops)||(catalog.total!=null&&Number(catalog.total)!==shops.length)||shops.some(s=>!s.id))
+    throw Error('库存店铺目录不完整，保留原快照');
 const active = shops.filter((shop) => !Number(shop.is_concept));
 if(!active.length || new Set(active.map(s=>String(s.id))).size!==active.length)throw Error('店铺范围无效，保留原库存');
-extended=await checkInventorySchema();
+extended=FIELDS_ONLY||await checkInventorySchema();
 console.log(`日期 ${DATE}，店铺 ${active.length} 个`);
 
+const rawSource=sourceArchive('inv',DATE,process.env.LINGXING_CURRENCY||'USD',{upload:!FIELDS_ONLY});
 const rows = [];
 let calls = 0;
 for (const shop of active) {
@@ -117,18 +103,13 @@ for (const shop of active) {
     let offset = 0;
     let total = null;
     while (total === null || offset < total) {
-        const data = await fetchStockPage({
-            sid,
-            offset,
-            length: PAGE,
-            is_hide_zero_stock: '0',
-            is_parant_asin_merge: '0',
-        });
+        const data = await fetchStockPage(stockParams(sid,offset,PAGE));
         calls += 1;
         const list = data?.list || [];
         if (total === null) total = Number(data?.total);
         if (!Array.isArray(data?.list) || !Number.isSafeInteger(total) || total<0 || Number(data.total)!==total ||
             (!list.length && offset<total) || offset+list.length>total) throw Error('店铺 '+sid+' 库存分页不完整，保留原快照');
+        rawSource.append(sid,data);
         for (const item of list) {
             rows.push({
                 date: DATE,
@@ -153,7 +134,7 @@ for (const shop of active) {
                 unit_cost: num(item.cg_price ?? item.quantity_price),
                 total_cost: num(item.total_cost ?? item.total_amount),
                 pic_url: text(item.pic_url || item.small_image_url),
-                age_raw: ageRaw(item),
+                age_raw: inventorySnapshotFields(item),
             });
         }
         offset += list.length;
@@ -168,17 +149,26 @@ if (!uniqueRows.length) {
     throw Error('没有库存数据，保留原快照');
 }
 
-await clearDate();
-for (let i = 0; i < uniqueRows.length; i += 500) {
-    await insertBatch(uniqueRows.slice(i, i + 500));
-}
-console.log(`已写入 fact_inventory：${uniqueRows.length} 行（${DATE}）`);
+const archive=await rawSource.publish();
+export {archive as inventoryArchive};
+console.log('库存原始字段 '+archive.fields.length+' 个路径，'+archive.rows+' 行');
+if(FIELDS_ONLY){
+    console.log(['.lingxing-probe','archives',archive.source,archive.currency,archive.date,archive.id,'manifest.json'].join('/'));
+}else await publishInventory();
 
-// 只保留最近 7 天库存快照，避免历史快照把免费数据库撑满
-const keepAfter = new Date(Date.parse(`${DATE}T00:00:00Z`) - 6 * 86400000).toISOString().slice(0, 10);
-const pruneRes = await fetch(`${BASE}/rest/v1/fact_inventory?date=lt.${keepAfter}`, { method: 'DELETE', headers: headers() });
-if (pruneRes.ok) {
-    console.log(`已清理 ${keepAfter} 之前的旧库存快照`);
-} else {
-    console.log(`⚠ 旧库存快照清理失败 HTTP ${pruneRes.status}（不影响本次写入）`);
+async function publishInventory(){
+    await clearDate();
+    for (let i = 0; i < uniqueRows.length; i += 500) {
+        await insertBatch(uniqueRows.slice(i, i + 500));
+    }
+    console.log(`已写入 fact_inventory：${uniqueRows.length} 行（${DATE}）`);
+
+    // 只保留最近 7 天库存快照，避免历史快照把免费数据库撑满
+    const keepAfter = new Date(Date.parse(`${DATE}T00:00:00Z`) - 6 * 86400000).toISOString().slice(0, 10);
+    const pruneRes = await fetch(`${BASE}/rest/v1/fact_inventory?date=lt.${keepAfter}`, { method: 'DELETE', headers: headers() });
+    if (pruneRes.ok) {
+        console.log(`已清理 ${keepAfter} 之前的旧库存快照`);
+    } else {
+        console.log(`⚠ 旧库存快照清理失败 HTTP ${pruneRes.status}（不影响本次写入）`);
+    }
 }

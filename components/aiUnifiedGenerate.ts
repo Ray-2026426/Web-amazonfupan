@@ -8,9 +8,8 @@ import {
     getDeepSeekRequestExtras,
 } from './aiApiConfig';
 
-/** 与机器人设置中「API 与模型」一致；未配置时各功能会提示前往该处填写 */
 export const AI_API_SETUP_HINT =
-    '请打开右下角「业绩报告 AI 顾问」→ 右上角设置 →「API 与模型」中填写密钥并保存。';
+    '请从经营报表进入「详细数据」，在子表的提示词设置中打开「API 与模型」填写密钥并保存。';
 
 export function hasConfiguredAiApi(): boolean {
     const s = loadChatApiSettings();

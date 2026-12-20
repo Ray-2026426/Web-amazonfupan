@@ -107,14 +107,14 @@ export function createClient({ key = process.env.LINGXING_MCP_KEY, url = process
         // 422「工具参数定义已更新，请刷新工具列表后重新调用」。
         // 按官方 usage（help -> search -> action）：先拉 MCP 工具列表，再拉一次业务工具目录。
         await rpc('tools/list', {});
-        await rpc('tools/call', { name: 'help', arguments: { limit: 50, offset: 0 } });
+        unwrap(await rpc('tools/call', { name: 'help', arguments: { limit: 50, offset: 0 } }));
         initialized = true;
     }
 
     /** 调用 action 前必须先 search 该工具的入参 schema，否则网关认为定义过期 */
     async function ensureSchema(toolId) {
         if (schemaReady.has(toolId)) return;
-        await rpc('tools/call', { name: 'search', arguments: { toolId } });
+        unwrap(await rpc('tools/call', { name: 'search', arguments: { toolId } }));
         schemaReady.add(toolId);
     }
 
@@ -227,7 +227,7 @@ export function createClient({ key = process.env.LINGXING_MCP_KEY, url = process
                 if (verbose) console.error(`  [lingxing] ${toolId} 提示工具定义已更新，刷新工具列表与 schema 后重试`);
                 schemaReady.delete(toolId);
                 await rpc('tools/list', {});
-                await rpc('tools/call', { name: 'help', arguments: { limit: 50, offset: 0 } });
+                unwrap(await rpc('tools/call', { name: 'help', arguments: { limit: 50, offset: 0 } }));
                 await ensureSchema(toolId);
             }
         }
@@ -242,6 +242,13 @@ export function createClient({ key = process.env.LINGXING_MCP_KEY, url = process
     }
 
     return { call, gateway, rpc, ensureInit };
+}
+
+// The two local collectors run sequentially. Reuse the authenticated client
+// and its rate limiter instead of requesting a new Lingxing session per report.
+let localFieldClient;
+export function getFieldClient(){
+    return localFieldClient??=createClient({intervalMs:1380});
 }
 
 /** 拉全量业务工具目录（分页），带本地缓存 */

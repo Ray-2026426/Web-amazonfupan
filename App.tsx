@@ -3,7 +3,7 @@ import { WorkspaceNav, workspaces } from './components/WorkspaceNav';
 import { DateRangePicker } from './components/DateRangePicker';
 
 import React, { useState, useMemo, useEffect, useRef, useDeferredValue, useCallback, Suspense } from 'react';
-import { ActionItem, DataRow, TargetRow, FilterState, InventoryRow, RefundRow, ReviewRow, SearchTermRow, ProductImageRow, FilterSnapshot, DataCoverage, AppMeta, PeriodMode } from './types';
+import { DataRow, TargetRow, FilterState, InventoryRow, RefundRow, ReviewRow, SearchTermRow, ProductImageRow, FilterSnapshot, DataCoverage, AppMeta, PeriodMode } from './types';
 import { 
   calculatePeriodDates, 
   filterData, 
@@ -27,7 +27,7 @@ import {
 } from './utils';
 import { SidebarFilters } from './components/SidebarFilters';
 import { DashboardOverview } from './components/DashboardOverview';
-import { PLTable, TrafficTable } from './components/TableRenderers';
+import { DashboardReports, PLTable, TrafficTable } from './components/TableRenderers';
 import { LoadingBar } from './components/LoadingBar';
 import { lazyWithRetry } from './components/lazyWithRetry';
 import { getImageUploadState, resetImageUpload, subscribeImageUpload } from './components/imageUploadTask';
@@ -43,21 +43,20 @@ const RefundAnalysisModal = lazyWithRetry(() => import('./components/RefundAnaly
 const ProfitSimulatorModal = lazyWithRetry(() => import('./components/ProfitSimulatorModal').then(m => ({default: m.ProfitSimulatorModal})));
 const ReviewAnalysisModal = lazyWithRetry(() => import('./components/ReviewAnalysisModal').then(m => ({default: m.ReviewAnalysisModal})));
 const KeywordAnalysisModal = lazyWithRetry(() => import('./components/KeywordAnalysisModal').then(m => ({default: m.KeywordAnalysisModal})));
-const ChatBot = lazyWithRetry(() => import('./components/ChatBot').then(m => ({default: m.ChatBot})));
 import { AppSettingsButton } from './components/AppSettingsButton';
 const CloudAdminPanel = lazyWithRetry(() => import('./components/CloudAdminPanel').then(m => ({ default: m.CloudAdminPanel })));
 import { AnomalyRadar } from './components/AnomalyRadar';
 import { InventoryDecision } from './components/InventoryDecision';
 import { DiagnoseWorkbench } from './components/DiagnoseWorkbench';
 import { buildRadarReport } from './utils/diagnosticRadar';
-import { FileSpreadsheet, Database, Info, Menu, X, Sparkles } from 'lucide-react';
+import { FileSpreadsheet, Database, Info, Menu, X } from 'lucide-react';
 import { saveToDB, loadFromDB, replaceImportedData } from './db';
 import { trafficIndex, enrichTraffic, type TrafficPack } from './utils/traffic';
-import { addTask } from './utils/workbench';
 const reportsOnly = import.meta.env.VITE_STANDARD_REPORTS_ONLY === 'true';
 const OperatingDesk = lazyWithRetry(() => import('./components/OperatingDesk'));
 import {WorkbenchScope,useWorkbenchScope} from './components/WorkbenchScope';
-import {scopeMatcher} from './utils/workbenchScope';
+import {atParent,scopeMatcher,resetScope,retainDates,scopeKey} from './utils/workbenchScope';
+const StockDashboard = lazyWithRetry(() => import('./components/StockDashboard'));
 import {inventoryScope} from './utils/stockDashboard';
 import { CLOUD_API_URL, CLOUD_ENABLED, clearCloudToken, fetchCloudFreshness, fetchCloudInventory, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken } from './cloudData';
 
@@ -118,7 +117,6 @@ const App: React.FC = () => {
   const [searchTermData, setSearchTermData] = useState<SearchTermRow[]>([]); 
   const [productImageData, setProductImageData] = useState<ProductImageRow[]>([]);
   const [traffic, setTraffic] = useState<ReturnType<typeof trafficIndex> | null>(null);
-  const [businessActions, setBusinessActions] = useState<ActionItem[]>([]);
 
   // UI States
   /**
@@ -201,7 +199,6 @@ const App: React.FC = () => {
     if (isDesktop) setSidebarCollapsed(value => !value);
     else setSidebarOpen(value => !value);
   };
-  const [chatLoaded, setChatLoaded] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [isRestoringData, setIsRestoringData] = useState(true);
   const [restoreFailed, setRestoreFailed] = useState(false);
@@ -336,13 +333,13 @@ const App: React.FC = () => {
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   /** 区间 → 云端结果缓存：5 分钟内切回同一区间直接命中，不再等三次接口 */
   const cloudRangeCache = useRef(new Map<string, { at: number; rows: DataRow[]; targets: Awaited<ReturnType<typeof fetchCloudTargets>>; latestDate: string; status: string }>());
-  type HomeView = 'manage' | 'operate' | 'tasks' | 'overview' | 'diagnose';
+  type HomeView = 'manage' | 'operate' | 'overview' | 'diagnose';
   const [homeView, setHomeView] = useState<HomeView>(() => {
     if(reportsOnly)return 'overview';
     if(location.hash.startsWith('#item='))return 'operate';
     try {
       const v = localStorage.getItem('telos-desk-view') as HomeView;
-      if (['manage','operate','tasks','overview','diagnose'].includes(v)) return v;
+      if (['manage','operate','overview','diagnose'].includes(v)) return v;
     } catch { /* 无本地存储 */ }
     return 'manage';
   });
@@ -358,9 +355,22 @@ const App: React.FC = () => {
       return 'cards';
     }
   });
+  // 各工作区及专题分别保留筛选。全站共用日期和时间粒度。
+  const block=homeView==='diagnose'?diagnoseTab:homeView;
+  const savedScopes=useRef(new Map<string,FilterState>());
+  const switchBlock=(view:HomeView,tab=diagnoseTab)=>{
+      const next=view==='diagnose'?tab:view;
+      if(next!==block){
+          savedScopes.current.set(block,filters);
+          const restored=savedScopes.current.get(next);
+          setFilters(restored?retainDates(restored,filters):resetScope(filters));
+          setFocusPath([]);
+      }
+      setHomeView(view);
+      setDiagnoseTab(tab);
+  };
   const openDiagnoseTab = (tab: 'cards' | 'waterfall' | 'matrix' | 'stock') => {
-    setDiagnoseTab(tab);
-    setHomeView('diagnose');
+    switchBlock('diagnose',tab);
     try { sessionStorage.setItem('amazon-dashboard-diagnose-tab', tab); } catch { /* 隐私模式忽略 */ }
   };
   /** 云端管理面板打开时定位到哪个 tab（图片上传浮层点进来时用） */
@@ -414,6 +424,7 @@ const App: React.FC = () => {
   }), [trendHistory, addBackFbaFee]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Modal States
+  const [detailStock,setDetailStock]=useState<InventoryRow[]>();
   const [detailType, setDetailType] = useState<'PL' | 'Traffic' | 'Inventory'>('PL');
   
   const [refundModalOpen, setRefundModalOpen] = useState(false);
@@ -430,13 +441,12 @@ const App: React.FC = () => {
       const restoreData = async () => {
           setIsRestoringData(true);
           try {
-              const [monthly, weekly, targets, inv, savedFilters, savedActions] = await Promise.all([
+              const [monthly, weekly, targets, inv, savedFilters] = await Promise.all([
                   loadFromDB('monthly'),
                   loadFromDB('weekly'),
                   loadFromDB('targets'),
                   loadFromDB('inventory'),
                   loadFromDB('meta'),
-                  loadFromDB('business_actions')
               ]);
 
               const pack = await loadFromDB('traffic').catch(()=>null);
@@ -448,7 +458,6 @@ const App: React.FC = () => {
               if (weekly) setWeeklyData(weekly);
               if (targets) setTargetData(targets);
               if (inv) setInventoryData(inv);
-              if (Array.isArray(savedActions)) setBusinessActions(savedActions);
               
               const meta = savedFilters as AppMeta | null;
               if (meta?.dataStartDate) setDataStartDate(meta.dataStartDate);
@@ -650,8 +659,8 @@ const App: React.FC = () => {
       return ()=>controller.abort();
   },[cloudToken,cloudConnected,cloudRefreshTick,dataSource]);
 
-  // 历史工作台只查所选期末的快照，其他页面继续沿用最新库存。
-  const stockAsOf=homeView==='manage'&&useCloudData&&cloudCutoff&&filters.endDate<cloudCutoff?filters.endDate:'';
+  // 历史经营分析只查所选期末的快照。
+  const stockAsOf=!reportsOnly&&useCloudData&&cloudCutoff&&filters.endDate<cloudCutoff?filters.endDate:'';
   const [pastStock,setPastStock]=useState<{date:string;rows:InventoryRow[];message:string}>();
   useEffect(()=>{
       setPastStock(undefined);
@@ -695,7 +704,7 @@ const App: React.FC = () => {
   const displayDailyData = useMemo(() => applyFbaFeeCorrection(baseDaily, addBackFbaFee), [baseDaily, addBackFbaFee]);
   const rangeKey = filters.startDate + "|" + filters.endDate;
   const displayTargetData = useCloudData && cloudTargetActive && cloudTargetRange === rangeKey ? cloudTargetData : useCloudData ? EMPTY_TARGETS : targetData;
-  const managing=homeView==='manage';
+  const managing=!reportsOnly;
   const matchScope=useMemo(()=>managing?scopeMatcher(filters):undefined,[managing,filters]);
   const matchingTargets = useMemo(() => displayTargetData.filter(matchScope||((row)=>targetMatchesFilters(row, filters))), [displayTargetData, filters, matchScope]);
   const periodTargets=useMemo(()=>{
@@ -731,11 +740,6 @@ const App: React.FC = () => {
       }
   }, [filters, dataStartDate, dataEndDate, localInventoryDate, lastImportedAt, isRestoringData, performanceData, cloudConnected]);
 
-  useEffect(() => {
-      if (!isRestoringData) {
-          saveToDB('business_actions', businessActions).catch(e => setPersistenceError(`行动记录保存失败：${String(e)}`));
-      }
-  }, [businessActions, isRestoringData]);
 
   // --- Handlers ---
   const handleDataUpload = async (slots: UploadSlots, coverage: DataCoverage): Promise<DataUploadResult | undefined> => {
@@ -791,16 +795,9 @@ const App: React.FC = () => {
         missingOptional: listMissingOptionalSlots(slots).filter(label => label !== '全年目标表' || (!targetData.length && !cloudTargetActive)),
         unrecognizedNames: [],
         commit: async () => {
-            const evaluatedActions = businessActions.map(action => {
-                const f = action.baselineFilters;
-                if (!f?.startDate || !f.endDate || action.baselineGrossProfit === undefined) return action;
-                const rows = filterData(monthlyRes.data, calculatePeriodDates(f.startDate, f.endDate).current, f);
-                if (!rows.length) return action;
-                return { ...action, latestGrossProfit: aggregateData(rows).gross_profit, lastEvaluatedAt: Date.now() };
-            });
             await replaceImportedData({ monthly: monthlyRes.data, weekly: newWeekly, targets: newTargets,
                 inventory: newInventory, refunds: newRefunds, reviews: newReviews,
-                product_images: newImages, meta: nextMeta, business_actions: evaluatedActions });
+                product_images: newImages, meta: nextMeta });
             setPersistenceError('');
             resetTrendChartMetricsSelection();
             setSearchTermData([]);
@@ -812,7 +809,6 @@ const App: React.FC = () => {
             setRefundData(newRefunds);
             setReviewData(newReviews);
             setProductImageData(newImages);
-            setBusinessActions(evaluatedActions);
             setPeriodMode('month');
             setFilters(newFilters);
             setDataStartDate(nextMeta.dataStartDate);
@@ -846,11 +842,6 @@ const App: React.FC = () => {
       setRefundModalOpen(true);
   };
 
-  const handleUpdateAction = (actionId: string, patch: Partial<ActionItem>) => {
-      setBusinessActions(prev => prev.map(action => (
-          action.id === actionId ? { ...action, ...patch } : action
-      )));
-  };
 
   const handleOpenDetailByType = (type: 'PL' | 'Traffic' | 'Inventory') => {
       setDetailType(type);
@@ -981,7 +972,7 @@ const App: React.FC = () => {
 
   /** 经营异常雷达：核心指标毛利额 → 三维（销量/客单价/毛利率）→ 根因 → 动作 */
   const radar = useMemo(() => {
-      if (!processedData || homeView!=='overview') return null;
+      if (!processedData || !(reportsOnly || (homeView==='diagnose' && diagnoseTab==='cards'))) return null;
       return buildRadarReport({
           current: processedData.current,
           last: processedData.last,
@@ -994,11 +985,9 @@ const App: React.FC = () => {
           yearRows: processedData.yearRows,
           dayCount: processedData.dayCount,
       });
-  }, [processedData,homeView]);
-  const [taskFocus,setTaskFocus]=useState<string>();
-  useEffect(()=>{if(homeView!=='tasks')setTaskFocus(undefined)},[homeView]);
+  }, [processedData,homeView,diagnoseTab]);
   const mainRef=useRef<HTMLElement>(null);
-  useEffect(()=>{mainRef.current?.scrollTo({top:0})},[homeView]);
+  useEffect(()=>{mainRef.current?.scrollTo({top:0})},[block]);
   const firstScreen = useRef(homeView === 'manage' && !document.hidden);
   useEffect(() => {
       // Exclude waiting for sign-in, file import and other manual actions.
@@ -1016,15 +1005,29 @@ const App: React.FC = () => {
       setFocusPath([]);
       setFilters(f);
       mainRef.current?.scrollTo({top:0});
-  });
+  },block);
+  const topicStock=homeView==='overview'||block==='stock';
+  const stockRows=useMemo(()=>processedData?.invRows??(managing?inventoryScope(inventoryWithMeta,[],filters)
+      :filterInventoryData(inventoryWithMeta,filters)),[processedData,inventoryWithMeta,filters,managing]);
+  const stockOnly=homeView==='manage'&&!processedData&&stockRows.length>0&&!!inventoryDate&&
+      (inventoryDate===filters.endDate||filters.endDate>=effectiveCutoff&&inventoryDate>=effectiveCutoff);
+  const scopeBar=<WorkbenchScope key={block} scope={workbench} mode={periodMode}
+      quick={homeView==='operate'||topicStock?['brands','countries','subCategories','parentAsins','childAsins']:undefined}
+      inventory={homeView==='overview'||stockOnly||homeView==='manage'&&processedData?.stockDate?inventoryWithMeta:undefined}
+      rows={!useCloudData&&(processedData?.grain==='week'||(!processedData&&isWeeklyMode))?displayWeeklyData:activeRawData}
+      targets={homeView==='diagnose'||homeView==='overview'?EMPTY_TARGETS:displayTargetData}
+      load={snap=>{setFocusPath([]);handleLoadSnapshot(snap)}}/>;
   const desk=(
-                            <OperatingDesk firstScreen={firstScreen} imageLookup={productImageLookup} view={homeView==='overview'?'manage':homeView} data={processedData} targets={periodTargets}
+                            <OperatingDesk firstScreen={firstScreen} imageLookup={productImageLookup} view={homeView==='operate'?'operate':'manage'} data={processedData} targets={periodTargets}
                                 historySource={{monthly:displayPerformanceData,weekly:displayWeeklyData,token:useCloudData?cloudToken:undefined,refresh:cloudRefreshTick}}
                                 source={useCloudData?'云端':'本地'} corrected={addBackFbaFee} inventory={processedData?.invRows||[]}
                                 reviews={reviewData} refunds={refundData} terms={searchTermData}
-                                importTraffic={importTraffic} hasTraffic={!!traffic} filters={filters} scope={workbench} actions={businessActions}
-                                create={draft=>setBusinessActions(prev=>addTask(prev,draft))}
-                                update={handleUpdateAction} taskFocus={taskFocus} showTasks={id=>{setTaskFocus(id);setHomeView('tasks')}}
+                                importTraffic={importTraffic} hasTraffic={!!traffic} filters={filters} scope={workbench} scopeBar={scopeBar}
+                                reports={homeView==='manage'&&processedData?<DashboardReports
+                                    current={processedData.current} last={processedData.last} year={processedData.year}
+                                    target={processedData.target} open={handleOpenDetailByType}
+                                    onOpenCalculator={()=>handleOpenCalculator()} onOpenReviewAnalysis={()=>setReviewModalOpen(true)}
+                                    onOpenRefundAnalysis={()=>handleOpenRefundAnalysis()} onOpenKeywordAnalysis={()=>setKeywordModalOpen(true)}/>:null}
                                 restoreScope={scope=>setFilters(prev=>({...prev,...scope,startDate:prev.startDate,endDate:prev.endDate}))}
                                 drill={(scope,detail)=>{
                                     for (const [field, values] of Object.entries(scope)) if (Array.isArray(values) && values[0]) focusEntity(field as keyof FilterState,values[0]);
@@ -1033,7 +1036,7 @@ const App: React.FC = () => {
                                 }}/>
   );
   const selectWorkspace=(key:HomeView)=>{
-      setHomeView(reportsOnly?'overview':key);
+      switchBlock(reportsOnly?'overview':key);
       setSidebarOpen(false);
   };
   const changeRange=(startDate:string,endDate:string,mode:PeriodMode)=>{
@@ -1043,22 +1046,10 @@ const App: React.FC = () => {
   return (
     <div className="tl-shell">
       <WorkspaceNav reportsOnly={reportsOnly} active={homeView} select={selectWorkspace} toggle={toggleSidebar} open={sidebarOpen}
-          collapsed={sidebarCollapsed} desktop={isDesktop} tasks={businessActions.filter(a=>a.status==='open'||a.status==='doing').length}>
-      {!managing&&<SidebarFilters
-        data={!useCloudData && isWeeklyMode ? displayWeeklyData : activeRawData}
-        inventoryData={inventoryWithMeta}
-        targetData={displayTargetData}
-        filters={filters} 
-        setFilters={setFilters} 
-        warnings={processedData?.warnings}
-        periodMode={periodMode}
-        onClearFocus={()=>setFocusPath([])}
-        onLoadSnapshot={handleLoadSnapshot}
-      />}
-      </WorkspaceNav>
+          collapsed={sidebarCollapsed} desktop={isDesktop}/>
       <div className="tl-body" inert={!isDesktop && sidebarOpen}>
         <header className="tl-topbar">
-            {!isDesktop&&<button type="button" className="tl-icon" aria-label={managing?'打开菜单':'打开菜单和筛选'} onClick={toggleSidebar}><Menu size={19}/></button>}
+            {!isDesktop&&<button type="button" className="tl-icon" aria-label="打开菜单" onClick={toggleSidebar}><Menu size={19}/></button>}
             <img className="tl-wordmark tl-mobile-logo" width="80" height="24" src="/logo.svg?v=20261215" alt="TELOS"/>
             <div className="tl-range">
                 <DateRangePicker startDate={filters.startDate} endDate={filters.endDate} periodMode={periodMode}
@@ -1090,7 +1081,7 @@ const App: React.FC = () => {
             <div className="tl-tools">
 
                 <AppSettingsButton
-                    cloudEnabled={CLOUD_ENABLED}
+                    cloudEnabled={CLOUD_ENABLED} fieldToken={cloudToken}
                     hasCloudToken={Boolean(cloudToken)}
                     onRefreshCloud={refreshCloud}
                     cloudConnected={cloudConnected && !cloudReadFailed}
@@ -1105,15 +1096,6 @@ const App: React.FC = () => {
                     onChangeDataSource={setDataSource}
                 />
 
-        {/* Chat Bot Integration with All Data Sources */}
-        {!chatLoaded && <button type="button" aria-label="打开 AI 顾问" onClick={() => setChatLoaded(true)} className="tl-icon tl-ai" title="AI 顾问"><Sparkles size={17}/></button>}
-        {chatLoaded && <Suspense fallback={<div role="status" className="tl-icon tl-ai">…</div>}><ChatBot
-            data={processedData}
-            targets={periodTargets}
-            version={(useCloudData?'云端':'本地')+' · USD · '+(addBackFbaFee?'毛利加回国际运费':'领星原始毛利')}
-            filters={filters}
-            initialOpen
-        /></Suspense>}
                 <button type="button" onClick={()=>setShowUploadModal(true)} disabled={restoreFailed}
                     title={restoreFailed?'本地数据读取失败，请刷新后再导入':undefined} aria-label={displayPerformanceData.length?'更新数据源':'导入数据源'} className="tl-primary tl-upload">
                     <FileSpreadsheet size={16}/><span>{displayPerformanceData.length?'更新数据源':'导入数据源'}</span>
@@ -1218,20 +1200,14 @@ const App: React.FC = () => {
                 <div className="tl-page" data-view={homeView}>
                     <div className="tl-pagehead">
                         <div>
-                        <h1>{reportsOnly||homeView==='overview'?'标准报表':homeView==='manage'?'经营工作台':workspaces[homeView].title}</h1>
-                        {homeView!=='manage'&&<p className="tl-purpose">{
-                            reportsOnly || homeView==='overview' ? '按表格查看业绩、流量和库存明细。'
-                            : homeView==='operate' ? '按商品查找问题，并建立跟进。'
-                            : homeView==='diagnose' ? '从异常、毛利变化、指标和库存四个角度看问题。'
-                            : '跟进已经建立的行动，并核对结果。'
-                        }</p>}
+                        <h1>{reportsOnly?'标准报表':homeView==='manage'?'经营总览':workspaces[homeView].title}</h1>
                         </div>
                         <div className="tl-stamp">
                             {(homeView==='manage'||homeView==='operate')&&<select className="tl-review-week" aria-label="父体与负责人比较归属"
                                 value={currentOwners?'current':'original'} onChange={e=>{selectionEdited.current=true;setCurrentOwners(e.target.value==='current')}}>
                                 <option value="original">按当时归属</option><option value="current">按当前归属</option>
                             </select>}
-                            <span className="tl-source">{useCloudData?'云端':'本地'} · USD</span>
+                            <span className="tl-source">{useCloudData?'云端':'本地'} · {homeView==='overview'&&!reportsOnly?'库存原币':'业绩 USD'}</span>
                             {effectiveCutoff&&<span>数据截至 {effectiveCutoff}</span>}
                             <details>
                                 <summary aria-label="查看数据口径" title="数据口径"><Info size={15}/></summary>
@@ -1241,7 +1217,7 @@ const App: React.FC = () => {
                                     {processedData?.pacingRatio!=null && processedData.pacingRatio<1 && <p>未结月优先比较同天数。若只有整月归档，单列本期日均与基期整月日均，明细表不混用。</p>}
                                     {processedData?.stockDate && <p>库存优先取 {processedData.stockDate} 同店铺同 ASIN 快照，未匹配的商品沿用业绩表。</p>}
                                     {(homeView==='manage'||homeView==='operate')&&<p>当前归属按所选本期同一店铺商品的唯一父体、负责人分别重排环比和同比记录。本期内有冲突或缺少映射的字段沿用原值。目标和本期记录不变。</p>}
-                                    <p>金额均为美元。序时目标按已过自然日分摊。</p>
+                                    <p>业绩以美元计，库存成本沿用领星原币。序时目标按已过自然日分摊。</p>
                                     {useCloudData&&<p>销售额取产品表现，毛利取订单利润。跨表差异保留在数据管理的质量对账中。</p>}
                                 </div>
                             </details>
@@ -1249,30 +1225,37 @@ const App: React.FC = () => {
                     </div>
                     {managing&&useCloudData&&(stockAsOf?!past||past.message:inventoryMessage)&&<small role="status">
                         {stockAsOf?(past?'期末库存 · '+past.message:'正在读取期末库存…'):inventoryMessage}</small>}
-                    {managing&&<WorkbenchScope scope={workbench} mode={periodMode}
-                        rows={!useCloudData&&(processedData?.grain==='week'||(!processedData&&isWeeklyMode))?displayWeeklyData:activeRawData}
-                        targets={displayTargetData} load={snap=>{setFocusPath([]);handleLoadSnapshot(snap)}}/>}
                     {(homeView==='overview'||homeView==='diagnose') && <div className="tl-diag-tabs" aria-label="专题选择">
                         {!reportsOnly&&([
-                            ['cards','异常卡片'],
+                            ['cards','经营偏差'],
                             ['waterfall','毛利瀑布'],
                             ['matrix','指标矩阵'],
-                            ['stock','库存健康'],
+                            ['stock','可售天数'],
                         ] as const).map(([id,label])=>(
                             <button key={id} aria-pressed={homeView==='diagnose'&&diagnoseTab===id} onClick={()=>openDiagnoseTab(id)}>{label}</button>
                         ))}
-                        <button aria-pressed={homeView==='overview'} onClick={()=>setHomeView('overview')}>标准报表</button>
+                        <button aria-pressed={homeView==='overview'} onClick={()=>switchBlock('overview')}>{reportsOnly?'标准报表':'库存与补货'}</button>
                         <button onClick={()=>handleOpenRefundAnalysis()}>退货分析</button>
                         <button onClick={()=>setReviewModalOpen(true)}>评论分析</button>
                         <button onClick={()=>setKeywordModalOpen(true)}>搜索词</button>
                     </div>}
-                    {(homeView==='manage'||homeView==='operate'||homeView==='tasks') && (
+                    {(homeView==='overview'||homeView==='diagnose')&&(managing?scopeBar:
+                        <details className="tl-report-fold tl-local-filters"><summary>报表筛选{hasActiveFilters?' · 已筛选':''}</summary>
+                            <SidebarFilters data={!useCloudData&&isWeeklyMode?displayWeeklyData:activeRawData}
+                                inventoryData={inventoryWithMeta} targetData={displayTargetData} filters={filters}
+                                setFilters={setFilters} warnings={processedData?.warnings} periodMode={periodMode}
+                                onClearFocus={()=>setFocusPath([])} onLoadSnapshot={handleLoadSnapshot}/>
+                        </details>)}
+                    {(homeView==='manage'||homeView==='operate') && (
                         <Suspense fallback={<LoadingBar/>}>
                             {desk}
+                            {stockOnly&&<div className="od"><small>所选范围无业绩记录，仅显示库存快照。</small>
+                                <StockDashboard key={scopeKey(filters)+rangeKey} initial={atParent(filters)?'asin':'brand'} inventory={stockRows} date={inventoryDate} sales={EMPTY_ROWS} days={0}/>
+                            </div>}
                         </Suspense>
                     )}
                     {/* 1. Overview Cards */}
-                    {homeView==='overview' && processedData && (
+                    {reportsOnly && processedData && (
                         <section id="overview"><DashboardOverview 
                             current={processedData.current} 
                             target={processedData.target} 
@@ -1289,7 +1272,6 @@ const App: React.FC = () => {
                         /></section>
                     )}
 
-                    {homeView === 'overview' && <>
                     {processedData && radar && (
                         <section id="issues">
                             <details className="tl-report-fold">
@@ -1307,8 +1289,9 @@ const App: React.FC = () => {
                         </section>
                     )}
 
-                    {/* 2. PL Table */}
-                    {processedData && (
+                    {homeView === 'overview' && <>
+                    {/* Full report-only installations retain the two financial tables here. */}
+                    {reportsOnly && processedData && (
                         <section id="pl"><PLTable
                             current={processedData.current}
                             last={processedData.last}
@@ -1322,7 +1305,7 @@ const App: React.FC = () => {
                     )}
 
                     {/* 3. Traffic Table */}
-                    {processedData && (
+                    {reportsOnly && processedData && (
                         <section id="traffic"><TrafficTable
                             current={processedData.current}
                             last={processedData.last}
@@ -1333,28 +1316,22 @@ const App: React.FC = () => {
                         /></section>
                     )}
 
-                    {/* 4. Inventory Table */}
-                    {processedData && (
-                        <section id="inventory">
-                        {useCloudData && inventoryMessage && <p role="status" className="p-3">{inventoryMessage}{cloudInventoryDate?' · 暂显 '+cloudInventoryDate+' 快照':''}</p>}
-                        {(!useCloudData || !!cloudInventoryDate) && <InventoryTable
-                            data={processedData.inventory} 
-                            inventoryRows={processedData.invRows}
-                            snapshotDate={useCloudData?cloudInventoryDate:localInventoryDate}
-                            onOpenDetail={() => { setDetailType('Inventory'); setDetailModalOpen(true); }}
-                        />}</section>
-                    )}
-
-                    {/* 4.6 库存决策：父体级判断补货 / 维持 / 清仓 */}
-                    {processedData && (
-                        <InventoryDecision
-                            rows={processedData.invRows}
-                            salesRows={processedData.currentRows}
-                            dayCount={processedData.dayCount}
-                            imageLookup={productImageLookup}
-                            onFocusParent={asin => focusEntity('parentAsins', asin)}
-                        />
-                    )}
+                    {useCloudData && !managing && inventoryMessage && <p role="status">{inventoryMessage}</p>}
+                    <div id="inventory" className="od">
+                        <Suspense fallback={<LoadingBar/>}>
+                            <StockDashboard key={scopeKey(filters)+rangeKey} initial={atParent(filters)?'asin':'brand'} inventory={stockRows} date={inventoryDate}
+                                sales={processedData?.currentRows||EMPTY_ROWS} days={processedData?.dayCount||0}>
+                                {(rows,sales)=><>
+                                    <InventoryDecision rows={rows} salesRows={sales} dayCount={processedData?.dayCount||0}
+                                        imageLookup={productImageLookup} onFocusParent={asin=>focusEntity('parentAsins',asin)}/>
+                                    <details className="tl-report-fold"><summary>库存原表与库龄明细</summary>
+                                        <InventoryTable data={aggregateInventoryData(rows)} inventoryRows={rows} snapshotDate={inventoryDate}
+                                            onOpenDetail={processedData?()=>{setDetailStock(rows);handleOpenDetailByType('Inventory')}:undefined}/>
+                                    </details>
+                                </>}
+                            </StockDashboard>
+                        </Suspense>
+                    </div>
                     </>}
 
                     {homeView === 'diagnose' && processedData && (
@@ -1389,7 +1366,7 @@ const App: React.FC = () => {
                         />
                     )}
 
-                    {homeView!=='tasks' && !processedData && (
+                    {!processedData && !stockOnly && !(homeView==='overview'&&stockRows.length&&!reportsOnly) && (
                         // 云端第一次拉数（或切换区间后还没拿到新数据）时只显示加载态，
                         // 不要甩「暂无数据 + 导入数据」，那会让人以为数据丢了
                         useCloudData && (cloudLoading || (!cloudConnected && !cloudStatus)) ? (
@@ -1402,7 +1379,8 @@ const App: React.FC = () => {
                                     <FileSpreadsheet className="w-12 h-12" />
                                 </div>
                                 <p className="text-lg font-semibold text-slate-700">{restoreFailed ? '本地数据暂时无法读取' : activeRawData.length ? '当前选择无数据' : cloudConnected ? '当前区间云端暂无数据' : '暂无数据'}</p>
-                                <p className="mt-1 text-sm text-slate-500">{restoreFailed ? '请检查浏览器存储权限后刷新页面' : activeRawData.length ? '请调整分析周期，或切换到有数据的粒度（月度/周度/日度）' : isDailyMode && !cloudConnected ? '日度视图需要连接云端数据；本地导入的月报/周报没有日粒度' : cloudConnected ? '可调整分析周期，或到「数据管理 → 数据质量」看哪些日期缺数据并补数' : '可先加载样例，也可导入自己的数据'}</p>
+                                <p className="mt-1 text-sm text-slate-500">{restoreFailed ? '请检查浏览器存储权限后刷新页面' : hasActiveFilters ? '请放宽筛选或清空经营范围' : activeRawData.length ? '请调整分析周期，或切换到有数据的粒度（月度/周度/日度）' : isDailyMode && !cloudConnected ? '日度视图需要连接云端数据；本地导入的月报/周报没有日粒度' : cloudConnected ? '可调整分析周期，或到「数据管理 → 数据质量」看哪些日期缺数据并补数' : '可先加载样例，也可导入自己的数据'}</p>
+                                {hasActiveFilters&&<button className="tl-primary mt-4" onClick={()=>workbench.backTo(-1)}>清空经营范围</button>}
                                 {!restoreFailed && !activeRawData.length && !cloudConnected && <div className="mt-5 flex flex-wrap justify-center gap-2">
                                     {CLOUD_ENABLED && !useCloudData && <button type="button" onClick={() => cloudToken ? setDataSource('cloud') : setShowCloudLogin(true)} className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white">连接云端</button>}
                                     <button type="button" onClick={downloadImportTemplate} className="rounded-xl border border-sky-200 bg-white px-4 py-2 text-sm font-semibold text-sky-700">下载模板</button>
@@ -1430,7 +1408,7 @@ const App: React.FC = () => {
         {processedData && detailModalOpen && (
             <Suspense fallback={<div role="status" className="fixed inset-0 z-[140] grid place-items-center bg-slate-950/40 text-white">正在加载详细数据…</div>}><DetailAnalysisModal 
                 isOpen={detailModalOpen}
-                onClose={() => setDetailModalOpen(false)}
+                onClose={() => {setDetailModalOpen(false);setDetailStock(undefined)}}
                 type={detailType}
                 currentRows={processedData.currentRows}
                 lastRows={processedData.lastRows}
@@ -1441,7 +1419,7 @@ const App: React.FC = () => {
                 elapsedTarget={processedData.elapsedTarget}
                 showAchievement={processedData.hasCoverage}
                 through={processedData.hasCoverage ? processedData.through : null}
-                inventoryRows={processedData.invRows}
+                inventoryRows={detailType==='Inventory'&&detailStock?detailStock:processedData.invRows}
                 period={processedData.periods.current}
                 onOpenRefundAnalysis={handleOpenRefundAnalysis}
                 onOpenCalculator={handleOpenCalculator}

@@ -756,7 +756,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
               {tab === 'fields' && <section className={cardClass}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className={sectionTitle}>字段映射（37 个字段）</h3>
+                    <h3 className={sectionTitle}>字段映射（{FIELD_MAPPINGS.length} 个字段）</h3>
                     
                   </div>
                   <div className="flex items-center gap-2">

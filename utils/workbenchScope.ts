@@ -19,6 +19,8 @@ export function member(row:Entity,key:Field){
     if(field==='product_name'||field==='child_asin')return row[field]?.trim()||'未分配';
     return identity(row,field);
 }
+const exactGroup='责任组 · ';
+const people=(value:string)=>[...new Set(value.split(/[,，、;；/]/).map(k=>k.trim()).filter(Boolean))];
 export const activeFields=(f:FilterState)=>fields.filter(k=>f[k]?.length);
 export const scopeKey=(f:FilterState)=>JSON.stringify(fields.map(k=>f[k]||[]));
 export const resetScope=(f:FilterState)=>({...f,...Object.fromEntries(fields.map(k=>[k,[]]))});
@@ -26,7 +28,10 @@ export const resetScope=(f:FilterState)=>({...f,...Object.fromEntries(fields.map
 // Exactly the same keys are used in charts, the picker and every period, including rows without parents.
 export function scopeMatcher(f:FilterState,except?:Field){
     const checks=activeFields(f).filter(k=>k!==except).map(k=>({k,values:new Set(f[k])}));
-    return (row:Entity)=>checks.every(({k,values})=>values.has(member(row,k)));
+    return (row:Entity)=>checks.every(({k,values})=>{
+        const value=member(row,k);
+        return values.has(value)||(k==='managers'&&(values.has(exactGroup+value)||people(value).some(p=>values.has(p))));
+    });
 }
 export function candidates(rows:Entity[],f:FilterState,key:Field){
     const options=new Map<string,string>();
@@ -34,6 +39,12 @@ export function candidates(rows:Entity[],f:FilterState,key:Field){
     for(const r of rows){
         if(!match(r))continue;
         const name=member(r,key);
+        if(key==='managers'){
+            for(const part of people(name))options.set(part,'');
+            if(f.managers.includes(exactGroup+name))options.set(exactGroup+name,'仅此责任组');
+            if(f.managers.includes(name))options.set(name,'');
+            continue;
+        }
         if(!options.has(name))options.set(name,['parentAsins','childAsins'].includes(key)?r.product_name||'':'');
     }
     for(const name of f[key]||[])if(name!=='__NONE__'&&!options.has(name))options.set(name,'当前范围无记录');
@@ -44,12 +55,13 @@ export function candidates(rows:Entity[],f:FilterState,key:Field){
 const fixed=(f:FilterState,key:Field)=>f[key]?.length===1&&!f[key].includes('__NONE__');
 export const atParent=(f:FilterState)=>fixed(f,'countries')&&fixed(f,'parentAsins');
 export const byLens={
-    overall:['countries'],brand:['brands'],manager:['managers'],
+    brand:['brands'],overall:['countries'],category:['subCategories'],shop:['shops'],manager:['managers'],
     categorySite:['subCategories','countries'],siteParent:['countries','parentAsins']
 } as const;
 export function availableLenses(filters:FilterState):Lens[]{
     if(atParent(filters))return ['variant'];
-    return (Object.keys(byLens) as (keyof typeof byLens)[]).filter(l=>byLens[l].some(k=>!fixed(filters,k)));
+    const available:Lens[]=(Object.keys(byLens) as (keyof typeof byLens)[]).filter(l=>byLens[l].some(k=>!fixed(filters,k)));
+    return [...available,'variant'];
 }
 export function defaultLens(f:FilterState):Lens{
     if(atParent(f))return 'variant';
@@ -62,7 +74,7 @@ export function descend(f:FilterState,lens:Exclude<Lens,'variant'>,parts:string[
     byLens[lens].forEach((key,i)=>{
         if(fixed(f,key)&&f[key][0]===parts[i])return;
         names.push(filterNames[key]+' '+parts[i]);
-        next[key]=[parts[i]];
+        next[key]=[key==='managers'?exactGroup+parts[i]:parts[i]];
     });
     return {label:names.join(' · '),lens,before:f,after:next};
 }

@@ -186,11 +186,11 @@ export const InventoryDecision: React.FC<{
                 <div>
                     <h2 className="flex items-center gap-2 text-sm font-bold text-slate-800">
                         <Boxes className="h-4 w-4 text-sky-500" />
-                        表格 4：库存决策
+                        父体补货与清仓
                         <span className="text-[11px] font-normal text-slate-400">按店铺和父体判断，销量取所选区间 {windowDays} 天</span>
                     </h2>
                 </div>
-                <div className="flex items-center gap-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
                     {(['all', ...STATUS_ORDER] as (Status | 'all')[]).map(value => (
                         <button
                             key={value}

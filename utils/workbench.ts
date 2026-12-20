@@ -97,9 +97,11 @@ export function productList(rows:DataRow[], previous:DataRow[]) {
     previous.forEach(r=>visit(r,false));
     return [...entities.values()].map(e=>{
         const {row, now, prev}=e;
-        const delta=now.rows && prev.rows ? now.profit-prev.profit : null;
+        const available=(rows:DataRow[])=>rows.length>0&&rows.every(r=>!r.missing_fields?.includes('gross_profit')&&Number.isFinite(r.gross_profit));
+        const hasProfit=available(e.currentRows),hasPriorProfit=available(e.previousRows);
+        const delta=hasProfit&&hasPriorProfit ? now.profit-prev.profit : null;
         const search=[row.child_asin,row.parent_asin,row.product_name,row.shop_name,row.manager,row.country,row.brand,row.sub_category].join(' ').toLowerCase();
-        return {...e,delta,search};
+        return {...e,hasProfit,hasPriorProfit,delta,search};
     });
 }
 

@@ -212,11 +212,11 @@ export const INVENTORY_DISPLAY_NAMES: Record<string, string> = {
 };
 
 export const INVENTORY_ALIASES: Record<string, string[]> = {
-    // ... (Existing inventory aliases unchanged) ...
-    'parent_asin': ['父ASIN', 'parent_asin'],
+    'country': ['站点','国家','国家/地区','country','marketplace'],
+    'parent_asin': ['父ASIN', '父体ASIN', '父体', 'parent_asin'],
     'warehouse': ['所属仓库', 'warehouse'],
     'shop_name': ['店铺', 'shop_name', 'store'],
-    'asin': ['ASIN', 'asin'],
+    'asin': ['ASIN', '子ASIN', '子体ASIN', '子体', 'asin'],
     'msku': ['MSKU', 'msku'],
     'fnsku': ['FNSKU', 'fnsku'],
     'sku': ['SKU', 'sku', 'seller-sku'],
@@ -225,14 +225,14 @@ export const INVENTORY_ALIASES: Record<string, string[]> = {
     'style': ['款名', 'style'],
     'attribute': ['属性', 'attribute'],
     'category_1': ['一级分类', 'category_1'],
-    'category_2': ['二级分类', 'category_2'],
+    'category_2': ['二级分类', '二级类目', 'category_2'],
     'category_3': ['三级分类', 'category_3'],
     'brand': ['品牌', 'brand', 'brand name'],
     'manager': ['负责人', 'manager', 'owner'],
     
     // Added standard english headers (dashed)
-    'fba_total_qty': ['FBA总库存', 'fba_total_qty', 'afn-total-quantity', 'total inventory'],
-    'fba_total_cost': ['FBA总库存(成本)', 'FBA总库存成本', 'fba_total_cost'],
+    'fba_total_qty': ['FBA总库存', '库存数量', 'fba_total_qty', 'afn-total-quantity', 'total inventory'],
+    'fba_total_cost': ['FBA总库存(成本)', 'FBA总库存成本', 'FBA总库存金额', '库存金额', 'fba_total_cost'],
     
     'fba_available_qty': ['FBA可用库存', 'fba_available_qty', 'afn-warehouse-quantity'],
     'fba_available_cost': ['FBA可用库存(成本)', 'fba_available_cost'],
@@ -715,7 +715,7 @@ function readTraffic(row: Record<string, unknown>, headers: Record<string, strin
     data.sessions_status = sessions == null ? 'missing' : sessions === 0 && data.sales_quantity > 0 ? 'pending' : 'reported';
     data.stock_missing = count('fba_sellable_qty') == null;
     data.missing_fields = ['first_mile_cost','procurement_cost','storage_fee','fba_fee','refund_cost','platform_commission',
-        'ad_spend','sp_spend','sp_sales','sb_spend','sb_sales','sd_spend','sd_sales','sbv_spend','sbv_sales']
+        'ad_spend','ad_orders','ad_sales','natural_orders','impressions','clicks','sp_spend','sp_sales','sb_spend','sb_sales','sd_spend','sd_sales','sbv_spend','sbv_sales']
         .filter(k=>!String(get(k)??'').trim() || /^[-—]+$/.test(String(get(k)).trim()));
     data.ads_missing = ['ad_orders','ad_sales','ad_spend','impressions','clicks'].some(k=>!String(get(k)??'').trim() || /^[-—]+$/.test(String(get(k)).trim()));
     data.order_quantity = count('order_quantity');
@@ -798,7 +798,12 @@ export const parseInventoryData = async (file: File): Promise<ParsedDataResult<I
     annotateSheetSelection(debug, sheetRes);
     if (rawData.length === 0) { debug.errors.push("表格内容为空"); return { data: [], debug }; }
     const sampleRow = rawData[0]; const rawHeaders = Object.keys(sampleRow); const headerMap: Record<string, string> = {};
-    rawHeaders.forEach(header => { const matchedKey = mapHeaderToKey(header, INVENTORY_ALIASES); if (matchedKey) { headerMap[header] = matchedKey; debug.mappedColumns[matchedKey] = header; } else { debug.unmappedHeaders.push(header); } });
+    rawHeaders.forEach(header=>{
+        const normalized=header.trim().replace(/[（(]?(成本|金额)[）)]?$/,'(成本)');
+        const k=mapHeaderToKey(header,INVENTORY_ALIASES)||mapHeaderToKey(normalized,INVENTORY_ALIASES);
+        if(k){headerMap[header]=k;debug.mappedColumns[k]=header}
+        else debug.unmappedHeaders.push(header);
+    });
     const validRows: InventoryRow[] = rawData.map((row: any) => {
         const newRow: any = { parent_asin: '', warehouse: '', shop_name: 'Unknown', asin: '', msku: '', fnsku: '', sku: 'Unknown', product_name: '', spu: '', style: '', attribute: '', category_1: '', category_2: '', category_3: '', brand: 'Unknown', manager: 'Unknown', country: 'Unknown' };
         Object.keys(INVENTORY_ALIASES).forEach(k => { if (!['parent_asin','warehouse','shop_name','asin','msku','fnsku','sku','product_name','spu','style','attribute','category_1','category_2','category_3','brand','manager','country'].includes(k)) { newRow[k] = 0; } });
@@ -810,8 +815,11 @@ export const parseInventoryData = async (file: File): Promise<ParsedDataResult<I
         });
         if (newRow.country === 'Unknown' && newRow.shop_name && newRow.shop_name !== 'Unknown') { newRow.country = inferCountryFromShop(newRow.shop_name); }
         if (newRow.country === 'Unknown' && newRow.warehouse) { const w = newRow.warehouse.toLowerCase(); if (w.includes('gb') || w.includes('uk')) newRow.country = '英国'; else if (w.includes('us')) newRow.country = '美国'; else if (w.includes('de')) newRow.country = '德国'; else if (w.includes('fr')) newRow.country = '法国'; else if (w.includes('it')) newRow.country = '意大利'; else if (w.includes('es')) newRow.country = '西班牙'; }
-        newRow.missing_fields=['fba_total_qty','fba_sellable_qty','fba_inbound_shipped_qty','fba_inbound_receiving_qty','fba_unsellable_qty']
-            .filter(k=>!debug.mappedColumns[k] || !String(row[debug.mappedColumns[k]]??'').trim());
+        newRow.missing_fields=Object.keys(INVENTORY_ALIASES).filter(k=>{
+            if(!/_(qty|cost)$/.test(k))return false;
+            const raw=String(row[debug.mappedColumns[k]]??'').replace(/[,，$¥￥\s]/g,'');
+            return !raw||!Number.isFinite(Number(raw));
+        });
         if (!Object.keys(debug.mappedColumns).some(k=>k.startsWith('age_')&&k.endsWith('_qty'))) newRow.missing_fields.push('age');
         return newRow as InventoryRow;
     });
@@ -1236,3 +1244,46 @@ export const parseSearchTermReport = async (file: File): Promise<ParsedDataResul
 
     return { data: validRows, debug };
 };
+
+const campaignAliases={
+    ...SEARCH_TERM_ALIASES,
+    targeting_type:['投放方式','投放类型','定位类型','targeting type','campaign targeting type'],
+    advertised_asin:[...SEARCH_TERM_ALIASES.advertised_asin,'推广商品ASIN','广告ASIN'],
+    spend:[...SEARCH_TERM_ALIASES.spend,'广告花费','广告费'],
+    campaign_name:[...SEARCH_TERM_ALIASES.campaign_name,'广告活动']
+};
+function campaignMode(value:string){
+    return /^(manual|manual targeting|手动|手动投放|手动定位)$/i.test(value)?'手动':
+        /^(auto|automatic|automatic targeting|自动|自动投放|自动定位)$/i.test(value)?'自动':'未标注';
+}
+export function campaignRows(raw:Record<string,unknown>[]){
+    const header=new Map<string,string>();
+    for(const column of Object.keys(raw[0]||{})){
+        const k=mapHeaderToKey(column,campaignAliases);
+        if(k&&header.has(k)&&['ad_sales','ad_orders','spend','date'].includes(k))throw Error('存在重复指标列，请只保留一个归因窗口');
+        if(k)header.set(k,column);
+    }
+    if(!['date','advertised_asin','currency','campaign_name','spend','ad_sales'].every(k=>header.has(k))||
+        !header.has('sid')&&!(header.has('shop_name')&&header.has('country')))throw Error('缺少必需列，请核对下方导入字段');
+    const lines:import('./utils/deskAnalysis').CampaignLine[]=[];
+    for(const row of raw){
+        const value=(k:string)=>String(row[header.get(k)]??'').trim();
+        const number=(k:string)=>{
+            const s=value(k).replace(/[,$，\s]/g,'');
+            return /^\d+(?:\.\d+)?$/.test(s)&&Number.isFinite(+s)?+s:null;
+        };
+        const date=formatExcelDate(row[header.get('date')]),asin=value('advertised_asin').toUpperCase();
+        const campaign=value('campaign_name'),spend=number('spend'),output=number('ad_sales');
+        const sid=value('sid'),shop=value('shop_name'),country=value('country')&&normalizeCountry(value('country'));
+        if(!date||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||
+            !asin||!campaign||spend==null||output==null||!sid&&!(shop&&country))continue;
+        lines.push({date,asin,sid,shop,country,campaign,spend,output,currency:value('currency').toUpperCase(),
+            mode:campaignMode(value('targeting_type')),orders:number('ad_orders')});
+    }
+    if(!lines.length)throw Error('未找到有效明细，请检查日期、店铺、广告商品和金额');
+    return {lines,total:raw.length};
+}
+export async function parseCampaignReport(file:File){
+    const {rawData}=await readExcel(file,campaignAliases);
+    return campaignRows(rawData);
+}

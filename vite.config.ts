@@ -6,6 +6,11 @@ export default defineConfig({
   server: {
     port: 3000,
     host: '0.0.0.0',
+    // Keep local report exports and retained source pages outside the dev server.
+    fs: {
+      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.lingxing-probe/**',
+        '**/.tmp-*/**', '**/reports/**', '**/data/snapshot/**', '**/*.token', '**/.github-token'],
+    },
     proxy: {
       '/dashscope': {
         target: 'https://dashscope.aliyuncs.com',

@@ -1,11 +1,11 @@
 /* TELOS workspace. The report, controls and portable build share these surfaces. */
 :root {
-  --tl-bg:#f6f7fa; --tl-card:#fff; --tl-soft:#f8f8fa; --tl-line:#e6e7ed;
+  --tl-bg:#f5f5f7; --tl-card:#fff; --tl-soft:#f8f8fa; --tl-line:#e6e7ed;
   --tl-ink:#1d1d1f; --tl-body:#424245; --tl-muted:#71717e; --tl-dim:#9695a2;
-  --tl-brand:#5847ac; --tl-deep:#5847ac; --tl-hover:#f5f3fd; --tl-tint:#ece7fa;
+  --tl-brand:#6755c7; --tl-deep:#5847ac; --tl-hover:#f5f3fd; --tl-tint:#ece7fa;
   --tl-positive:#087960; --tl-mint:#e8f8f2; --tl-negative:#b63446; --tl-rose:#fff0f1;
   --tl-warning:#965716; --tl-amber:#fff6e6;
-  --tl-action:#5847ac;
+  --tl-action:#6755c7;
   --tl-shadow:none;
   --tl-pop:0 10px 40px #211d4324,0 2px 6px #211d4309;
   --tl-radius:12px; --tl-gap:16px; --tl-pad:16px;
@@ -29,7 +29,7 @@ html.dark {
 .tl-shell button,.tl-shell summary{transition:color .15s,background-color .15s,border-color .15s,box-shadow .15s}
 .tl-shell button:disabled{cursor:not-allowed}
 .tl-body,.tl-rail:not([hidden]),.tl-filters{display:flex;flex-direction:column;min-height:0}
-.tl-body,.tl-filter-slot{flex:1;min-width:0;min-height:0}
+.tl-body{flex:1;min-width:0;min-height:0}
 .tl-body{overflow:hidden}
 .tl-icon,.tl-primary,.tl-rail nav button,.tl-brand button,.tl-guide,.tl-filters-head span,.tl-warnings summary,
 .tl-topbar,.tl-range,.tl-tools,.tl-segment,.tl-pagehead,.tl-stamp,.tl-stamp summary,.tl-source,.tl-option{display:flex;align-items:center}
@@ -199,3 +199,22 @@ html.dark .tl-wordmark{filter:brightness(0) invert(1)}
 .tl-review-week:hover{background:var(--tl-hover)}
 @media(max-width:640px){.tl-pagehead{flex-wrap:wrap}.tl-stamp{gap:7px;justify-content:start}.tl-stamp details>div{max-width:72vw}}
 @media(pointer:coarse){.tl-review-week{min-height:44px}}
+
+.tl-original-table{background:var(--tl-card);border:1px solid var(--tl-line);border-radius:var(--tl-radius);overflow:hidden;min-width:0}
+.tl-table-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 16px}
+.tl-table-heading h3{font-size:16px;letter-spacing:normal;color:var(--tl-ink)}
+.tl-table-heading .tl-primary,.tl-table-columns{font-weight:600;font-size:13px;padding:6px 12px;border-radius:8px}
+.tl-table-columns{color:var(--tl-deep);background:var(--tl-hover)}
+.tl-table-heading button{color:var(--tl-deep)}
+.tl-table-heading button.tl-primary{color:white}
+.tl-shell .cp-charts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tl-shell .od .cp-kpi{background:radial-gradient(ellipse 70% 90% at top right,color-mix(in srgb,var(--accent) 5%,transparent),transparent 80%),var(--bg)}
+.tl-shell .od .cp-kpi[aria-pressed=true]{background:var(--wash);border-color:var(--accent)}
+.tl-matrix-fold>summary{padding:12px 16px;cursor:pointer;font-weight:600;background:var(--tl-card);border-radius:12px;border:1px solid var(--tl-line)}
+.tl-matrix-fold[open]>summary{margin-bottom:10px}
+@container (max-width:920px){.tl-shell .cp-charts{grid-template-columns:minmax(0,1fr)}}
+
+.tl-local-filters .tl-filters{height:auto;max-height:60dvh}
+.tl-local-filters .tl-filter-scroll>div:first-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));align-items:start;gap:6px}
+.tl-local-filters .tl-filter-scroll>div:first-child>*{margin:0}
+.tl-local-filters .tl-filters-head span{display:none}

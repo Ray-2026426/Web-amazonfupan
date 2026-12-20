@@ -1,15 +1,17 @@
 import React,{useMemo,useRef,useState} from 'react';
 import {ChevronRight,SlidersHorizontal,X,ArrowLeft,Search} from 'lucide-react';
-import type {DataRow,TargetRow,FilterState,FilterSnapshot,PeriodMode} from '../types';
-import {activeFields,availableLenses,candidates,defaultLens,descend,fields,filterNames,resetScope,retainDates,scopeKey,scopeMatcher,type Field,type Step} from '../utils/workbenchScope';
+import type {DataRow,InventoryRow,TargetRow,FilterState,FilterSnapshot,PeriodMode} from '../types';
+import {activeFields,availableLenses,candidates,defaultLens,descend,fields,filterNames,member,resetScope,retainDates,scopeKey,scopeMatcher,type Field,type Step} from '../utils/workbenchScope';
 import type {Lens} from '../utils/cockpit';
+import {inventoryMember} from '../utils/stockDashboard';
 import {loadSnapshots,saveSnapshot} from '../utils/filterSnapshots';
 import './workbench-scope.css';
 
-export function useWorkbenchScope(filters:FilterState,apply:(f:FilterState)=>void){
+export function useWorkbenchScope(filters:FilterState,apply:(f:FilterState)=>void,section="manage"){
     const [trail,setTrail]=useState<Step[]>([]);
     const [preferred,setPreferred]=useState<{scope:string;lens:Lens}>();
     const key=scopeKey(filters);
+    React.useEffect(()=>{setTrail([]);setPreferred(undefined)},[section]);
     const depth=trail.map(step=>scopeKey(step.after)).lastIndexOf(key);
     const path=depth<0?[]:trail.slice(0,depth+1);
     const options=availableLenses(filters);
@@ -25,36 +27,39 @@ export function useWorkbenchScope(filters:FilterState,apply:(f:FilterState)=>voi
         setPreferred({scope:scopeKey(step.before),lens:step.lens});
         apply(retainDates(step.before,filters));
     }
-    function drill(parts:string[]){
-        if(lens==='variant')return;
-        const step=descend(filters,lens,parts);
+    function drill(parts:string[],by:Lens=lens){
+        if(by==='variant')return;
+        const step=descend(filters,by,parts);
         setTrail([...path,step]);setPreferred(undefined);apply(step.after);
     }
     return {filters,path,options,lens,replace,drill,backTo,groupBy:(value:Lens)=>setPreferred({scope:key,lens:value})};
 }
 export type WorkbenchScopeState=ReturnType<typeof useWorkbenchScope>;
 
-type Props={scope:WorkbenchScopeState;rows:DataRow[];targets:TargetRow[];mode:PeriodMode;load:(s:FilterSnapshot)=>void};
-function Picker({scope,rows,targets,mode,load,close}:Props&{close:()=>void}){
+type Props={key?:string;inventory?:InventoryRow[];quick?:Field[];scope:WorkbenchScopeState;rows:DataRow[];targets:TargetRow[];mode:PeriodMode;load:(s:FilterSnapshot)=>void};
+function Picker({scope,inventory,rows,targets,mode,load,close,initial}:Props&{close:()=>void;initial?:Field}){
     const ref=useRef<HTMLDialogElement>(null);
     const [draft,setDraft]=useState<FilterState>(scope.filters);
-    const [field,choose]=useState<Field>(activeFields(scope.filters).at(-1)||'brands');
+    const [field,choose]=useState<Field>(initial||activeFields(scope.filters).at(-1)||'brands');
     const [query,search]=useState('');
     const [limit,more]=useState(60);
     const [name,rename]=useState('');
     const snapshots=useMemo(loadSnapshots,[]);
     const {startDate,endDate}=draft;
+    const stock=useMemo(()=>inventory?.map(inventoryMember)||[],[inventory]);
     const pool=useMemo(()=>[
+        ...stock,
         ...rows.filter(r=>r.date>=startDate&&r.date<=endDate),
         ...targets.filter(t=>t.month>=startDate.slice(0,7)&&t.month<=endDate.slice(0,7))
-    ],[rows,targets,startDate,endDate]);
+    ],[stock,rows,targets,startDate,endDate]);
     const options=useMemo(()=>candidates(pool,draft,field),[pool,draft,field]);
     const needle=query.trim().toLowerCase();
     const matches=options.filter(([value,label])=>!needle||(value+' '+label).toLowerCase().includes(needle));
     const selected=(draft[field]||[]).filter(v=>v!=='__NONE__');
     const update=(vals:string[])=>setDraft({...draft,[field]:vals});
     const count=useMemo(()=>new Set(rows.filter(r=>r.date>=startDate&&r.date<=endDate).filter(scopeMatcher(draft))
-        .map(r=>JSON.stringify([r.country,r.parent_asin||r.child_asin]))).size,[draft,rows,startDate,endDate]);
+        .map(r=>JSON.stringify([member(r,'countries'),member(r,'parentAsins')]))).size,[draft,rows,startDate,endDate]);
+    const stockCount=useMemo(()=>stock.filter(scopeMatcher(draft)).length,[stock,draft]);
     React.useEffect(()=>{ref.current?.showModal()},[]);
     return <dialog ref={ref} className="ws-dialog" aria-label="筛选经营范围" onCancel={close}
         onClick={e=>{if(e.target===e.currentTarget)close()}}>
@@ -75,7 +80,7 @@ function Picker({scope,rows,targets,mode,load,close}:Props&{close:()=>void}){
                         <div key={v}><label><input type="checkbox" checked={selected.includes(v)}
                             onChange={e=>update(e.target.checked?[...selected,v]:selected.filter(n=>n!==v))}/>
                             <span>{v}{label&&<small>{label}</small>}</span></label>
-                            <button onClick={()=>update([v])} aria-label={'仅选'+v}>仅选</button></div>)}
+                            <button onClick={()=>{scope.replace({...draft,[field]:[v]});close()}} aria-label={'仅选'+v}>仅选</button></div>)}
                         {matches.length>limit&&<button onClick={()=>more(limit+100)}>加载更多</button>}
                         {!matches.length&&<p>没有匹配项，可放宽其他条件</p>}
                     </div>
@@ -83,7 +88,7 @@ function Picker({scope,rows,targets,mode,load,close}:Props&{close:()=>void}){
             </div>
             <footer>
                 <div className="ws-tools"><button onClick={()=>setDraft(resetScope(draft))}>清空条件</button>
-                    <span>{count?'匹配 '+count+' 个站点父体':'当前范围无本期业绩'}</span>
+                    <span>{count?'匹配 '+count+' 个站点父体':'当前范围无本期业绩'}{stockCount?' · 库存 '+stockCount+' 行':''}</span>
                     <button className="tl-primary" onClick={()=>{
                         if(name.trim())saveSnapshot(name.trim(),draft,mode);
                         scope.replace(draft);close();
@@ -97,12 +102,14 @@ function Picker({scope,rows,targets,mode,load,close}:Props&{close:()=>void}){
     </dialog>;
 }
 export function WorkbenchScope(props:Props){
-    const [open,setOpen]=useState(false);
+    const [open,setOpen]=useState<Field|'more'>();
     const {filters,path,backTo,replace}=props.scope;
     const base=path[0]?.before||filters;
     const active=activeFields(base).filter(k=>!path.some(step=>step.after[k]!==step.before[k])), narrowed=active.length>0||path.length>0;
     return <div className="ws-bar">
-        <button className="ws-filter" onClick={()=>setOpen(true)}><SlidersHorizontal size={15}/>筛选</button>
+        <button className="ws-filter" onClick={()=>setOpen('more')}><SlidersHorizontal size={15}/>筛选</button>
+        {(props.quick||(['countries','managers','brands','subCategories','shops'] as const)).map(k=><button key={k} className="ws-quick" aria-label={'筛选'+filterNames[k]}
+            onClick={()=>setOpen(k)}>{filterNames[k]}⌄</button>)}
         <nav aria-label="经营分析路径">
             <button disabled={!narrowed} title="清除全部条件，保留时间范围" onClick={()=>backTo(-1)}>{narrowed?'返回整体':'整体'}</button>
             {active.map(k=>{
@@ -116,6 +123,6 @@ export function WorkbenchScope(props:Props){
         </nav>
         {!!path.length&&<button onClick={()=>backTo(path.length-1)}><ArrowLeft size={14}/>上一级</button>}
 
-        {open&&<Picker {...props} close={()=>setOpen(false)}/>}
+        {open&&<Picker {...props} initial={open==='more'?undefined:open} close={()=>setOpen(undefined)}/>}
     </div>;
 }

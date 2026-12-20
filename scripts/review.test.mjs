@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadReview } from './review-sample.mjs';
+import { loadReview,withReviewModules } from './review-sample.mjs';
 import { salesCheck, fetchByShop, valueOfAmount } from './sync/sales-checks.mjs';
 import { asDataRow } from '../serverless/supabase.js';
 import { toDataRow, aggregateRows } from './sync/mapper.mjs';
@@ -10,7 +10,7 @@ import trendHandler from '../api/trend.js';
 import dataHandler from '../api/data.js';
 import coverageHandler from '../api/coverage.js';
 
-const {scope,stock,scopeUI,cockpit:cp,cloud,board,assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
+const {ds,team,loader,management,scope,stock,scopeUI,cockpit:cp,cloud,board,assignment,viewUrl,facts,audit,nav,timings,advisor,contribution:c,workbench:w,signals:s,evidence:e,desk,detail,waterfall,utils:u}=await loadReview(true);
 const start='2026-12-01', finish='2026-12-31';
 const row=(g,child='A',parent='P',other={})=>({child_asin:child,parent_asin:parent,country:'美国',shop_name:'甲',currency:'USD',sid:'1',
   gross_profit:g,sales_quantity:10,sales_amount:100,ad_spend:0,sessions:60,sessions_status:'reported',order_quantity:5,manager:'运营',
@@ -47,14 +47,16 @@ test('驾驶台卡片同时呈现目标达成、环比和同比，管理页与�
   const cards=manage.split('class="cp-kpi od-panel"').slice(1).map(x=>x.split('</button>')[0]);
   assert.equal(cards.length,5);
   assert.match(cards[2],/毛利额.*12,480.*14,000.*达成率.*89.1%.*差额.*1,520.*1,840.*环比.*12.8%.*同比/);
-  assert.match(manage,/二级类目 × 站点.*站点 × 父体.*销售额趋势.*品牌构成.*流量与转化.*广告效率.*毛利环比拆解.*库存仪表盘.*品牌对比/);
+  assert.match(manage,/销售额趋势.*分组分析.*二级类目 × 站点.*站点 × 父体.*店铺子体.*品牌销售额排名.*品牌构成.*品牌对比.*流量与转化.*广告效率.*毛利环比拆解.*库存仪表盘/);
   assert.doesNotMatch(manage,/贡献明细与导出|预警与行动|本期毛利减少前五|预警规则与数据口径|查看分组|cx-queues/);
   const details=render(board.default,{data,targets,products:[],start,finish});
   assert.match(details,/展开证据/);
   assert.match(details,/展开变体/);
   assert.doesNotMatch(manage,/NaN|Infinity|距计划|较上周/);
   const operate=render(desk.default,{view:'operate',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
-  assert.match(operate,/店铺商品/);
+  assert.match(operate,/父体异常.*过程异常.*结果异常.*查看子体/);
+  for(const html of [manage,operate])assert.doesNotMatch(html,/人效总览|运营团队|行动复盘|建立跟进|查看行动|AI 顾问/);
+  assert.match(manage,/访问与订单转化.*广告渠道表现.*品牌投放结构/);
   assert.doesNotMatch(operate,/class="cx-summary-row"/);
   assert.doesNotMatch(operate,/NaN|Infinity|距计划|较上周/);
 });
@@ -211,7 +213,7 @@ test('七日区间衔接上期日序列，六个专题、阶段、空清单和�
     const html=render(detail.default,{p,initialTab:tab,start,end:'2026-12-14',terms:[],inventory:[],refunds:[],reviews:[],source:'本地'});
     assert.doesNotMatch(html,/NaN|Infinity|undefined/);
   }
-  for(const view of ['diagnose','tasks']){
+  for(const view of ['manage','operate']){
     const html=render(desk.default,{view,data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
     assert.doesNotMatch(html,/NaN|Infinity|undefined/);
   }
@@ -270,11 +272,11 @@ test('timing samples are bounded, use nearest-rank P75 and contain no query data
     timings.resetTimings();
     assert.deepEqual(timings.timingSummary(),[]);
 });
-test('report-only navigation retains filters and removes pilot entry points',()=>{
+test('报表导航仅保留入口，筛选移至对应板块',()=>{
     const props={active:'overview',desktop:true,children:'已有筛选',tasks:1};
     const html=render(nav.WorkspaceNav,{...props,reportsOnly:true});
     assert.match(html,/标准报表/);
-    assert.match(html,/已有筛选/);
+    assert.doesNotMatch(html,/已有筛选|展开筛选|tl-filter-slot/);
     assert.doesNotMatch(html,/经营总览|商品分析|行动复盘|专题分析/);
     assert.match(render(nav.WorkspaceNav,props),/经营总览/);
 });
@@ -389,7 +391,7 @@ test('转化改善需有新增毛利、库存保护和可复核退款口径',()=
 });
 
 
-test('五个视角按组合键聚合，站点、父体和类目互不串组，保留仅目标和仅历史对象',()=>{
+test('各视角按组合键聚合，站点、父体和类目互不串组，保留仅目标和仅历史对象',()=>{
   const a=row(30,'A','P',{brand:'B',sub_category:'小类',ad_spend:12});
   const b={...a,child_asin:'B',country:'英国',manager:'乙',sales_amount:300,ad_spend:8};
   const old={...a,manager:'旧',country:'加拿大'};
@@ -405,7 +407,7 @@ test('五个视角按组合键聚合，站点、父体和类目互不串组，�
     within(total.stats.gross_margin.changes[0].display,-.15);
     within(total.stats.sales_amount.changes[0].display,3);
     assert.equal(groups.reduce((v,g)=>v+(g.stats.sales_amount.actual??0),0),400);
-    if(lens==='brand')assert.equal(groups.length,1);
+    if(['brand','category','shop'].includes(lens))assert.equal(groups.length,1);
     else {
       assert.equal(groups.length,3);
       const usa=groups.find(g=>cp.inGroup(a,lens,g.id));
@@ -521,7 +523,7 @@ test('站点父体下钻隔离同 ASIN 不同店铺，显示商品诊断、库�
   assert.equal(groups.length,2);
   assert.deepEqual(groups.map(g=>g.id),[w.productKey(a),w.productKey(b)]);
   const html=render(desk.default,{view:'manage',data:d,targets:[],actions:[],filters,inventory:[]});
-  assert.match(html,/父体分析 · P.*甲.*2 个店铺子体.*库存仪表盘.*店铺子体对比.*点击子体查看商品诊断/);
+  assert.match(html,/父体分析 · P.*甲.*2 个店铺子体.*店铺子体对比.*点击子体查看商品诊断.*库存仪表盘/);
   assert.doesNotMatch(html,/NaN|Infinity|贡献明细与导出|预警与行动/);
 });
 test('库存按店铺商品取末次可售，去重共享仓，真零、无销量、无记录和缺天独立',()=>{
@@ -566,4 +568,242 @@ test('云端历史库存按指定日期锁定第一页及后续页，拒绝日�
   const read=()=>cloud.fetchCloudInventory('test',undefined,start);
   assert.equal((await read()).date,start);
   date=finish;await assert.rejects(read(),/日期不匹配/);
+});
+
+const adsRow=(props={})=>row(20,'A','P',{impressions:500,clicks:50,ad_sales:40,ad_spend:10,ad_orders:2,natural_orders:3,
+  page_views:98,sp_spend:8,sp_sales:30,sd_spend:2,sd_sales:10,sb_spend:0,sb_sales:0,sbv_sales:0,sbv_spend:0,...props});
+test('流量广告按有效访问算转化，按合计算效率，负自然订单与缺字段不画比例',()=>{
+  const a=adsRow(), b=adsRow({ad_spend:30,ad_sales:60,natural_orders:-1,order_quantity:90,sessions_status:'pending'});
+  const m=ds.adMetrics([a,b]);
+  within(m.cvr,5/60);
+  assert.equal(m.usable,1);
+  within(m.acos,.4);
+  within(m.roas,2.5);
+  assert.equal(m.natural,2);
+  assert.equal(m.organicShare,null);
+  assert.equal(m.negative,1);
+  const partial=ds.adMetrics([adsRow({missing_fields:['clicks'],ads_missing:true})]);
+  const aligned=ds.adMetrics([a,adsRow({clicks:-1,ad_spend:100})]);
+  assert.equal(aligned.clickSamples,1);
+  assert.equal(aligned.spend,110);
+  within(aligned.cpc,.2);
+  within(aligned.ctr,.1);
+  within(aligned.adCvr,.04);
+  assert.equal(partial.clicks,null);
+  assert.equal(partial.spend,10);
+  assert.equal(ds.channelMix([adsRow({missing_fields:['sp_sales']})])[0].roas,null);
+  const bands=ds.acosBands([a,b,adsRow({ad_sales:0}),adsRow({ad_sales:undefined})].map(r=>ds.adMetrics([r])));
+  assert.deepEqual(bands.filter(r=>r.count).map(r=>r.name),['20–30%','50–100%','无销售','销售缺失']);
+  assert.equal(bands.reduce((s,r)=>s+r.spend,0),60);
+});
+test('按站点、父体下钻同名商品，跨店子体不合并',()=>{
+  const rows=[adsRow(),adsRow({sid:'2',shop_name:'乙'}),adsRow({country:'德国'})];
+  const groups=ds.productGroups(rows,false);
+  assert.equal(groups.length,2);
+  const filter=scope.descend({},'siteParent',groups[0].parts).after;
+  assert.ok(scope.atParent(filter));
+  const children=ds.productGroups(rows.filter(scope.scopeMatcher(filter)),true);
+  assert.deepEqual(children.map(g=>g.id),rows.slice(0,2).map(w.productKey));
+});
+test('人效按共管人数分摊且总额守恒，重复姓名与跨日工作量去重，未分配按末次库存',()=>{
+  const list=[row(10,'A','P',{manager:'甲、乙/甲'}),row(6,'A','P',{manager:'甲、乙',date:finish}),
+    row(21,'B','Q',{manager:'甲'}),row(4,'C','R',{manager:'Unknown',fba_sellable_qty:15}),row(1,'C','R',{manager:'',date:finish,fba_sellable_qty:12})];
+  const result=team.teamAnalysis(list,31);
+  assert.equal(result.count,3);
+  assert.equal(result.shared.length,1);
+  assert.equal(result.unownedStock.qty,12);
+  assert.equal(result.selling.length,2);
+  assert.equal(result.perPerson,150);
+  assert.equal(result.selling[0].sales,200);
+  assert.equal(result.selling[0].profit,29);
+  assert.equal(result.selling[0].count,2);
+  for(const [key,field] of [['sales','sales_amount'],['profit','gross_profit'],['spend','ad_spend']])
+    within(result.people.reduce((s,p)=>s+p[key],0),c.sumRows(list,field));
+  const trend=team.teamTrend(list);
+  assert.equal(trend[0].values.get('甲'),150);
+  assert.equal(trend[1].values.get('乙'),50);
+});
+const line={日期:start,'广告商品 ASIN':'a',店铺ID:1,币种:'USD',广告活动名称:'auto',投放方式:'手动',花费:'$10',广告销售额:40};
+const report=loader.campaignRows([line,{...line,投放方式:''}]);
+test('投放方式仅使用明示字段，并隔离日期、店铺、广告 ASIN、币种和缺失销售',()=>{
+  assert.throws(()=>loader.campaignRows([{...line,广告销售额:''}]));
+  const pack=loader.campaignRows([line,{...line,日期:'2026-11-30'},{...line,币种:'EUR'},{...line,店铺ID:2},{...line,日期:'2026-12-14'},
+    {...line,'广告商品 ASIN':'B'},{...line,投放方式:''},{...line,投放方式:'Automatic targeting',花费:0}]);
+  const r=ds.matchCampaigns(pack.lines,[adsRow(),adsRow({date:finish})],start,finish);
+  assert.equal(r.matched,3);
+  assert.equal(r.products.length,1);
+  assert.equal(r.byProduct.get(w.productKey(r.products[0])).length,3);
+  assert.deepEqual(r.campaigns.map(g=>g.mode),['手动','未标注','自动']);
+  assert.equal(ds.campaignTotals(r.campaigns).spend,20);
+  assert.equal(ds.campaignTotals(r.campaigns).orders,null);
+});
+test('流量广告五个视角均可在 Node 渲染，空范围、父体与活动导入不出现假值',()=>{
+  const views={'流量广告':{'流量漏斗':'商品流量效率','广告效率':'ACOS 分布','自然与广告':'订单归因明细','投放方式':'广告活动表现','投放结构':'商品渠道花费'}};
+  for(const [section,pages] of Object.entries(views))for(const [page,expected] of Object.entries(pages)){
+    for(const rows of [[],[adsRow(),adsRow({manager:'甲、乙',date:finish})]]){
+      const html=render(management.default,{data:make(rows,[]),filters:{startDate:start,endDate:finish,countries:['美国'],parentAsins:['P']},
+        controls:{section,adPage:page,report},products:[]});
+      if(rows.length)assert.ok(html.includes(expected),page+' 缺少 '+expected);
+      assert.doesNotMatch(html,/NaN|Infinity|undefined|贡献明细与导出|预警与行动/);
+    }
+  }
+});
+
+test('活动明细工作簿能按店铺与站点匹配，日期和金额保真',async()=>{
+  const XLSX=await import('xlsx');
+  const book=XLSX.utils.book_new();
+  const sample={...line,店铺ID:'',店铺:'甲',站点:'US',花费:'$1,240.50'};
+  XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([sample]),'广告活动');
+  const bytes=XLSX.write(book,{type:'binary',bookType:'xlsx'});
+  const original=globalThis.FileReader;
+  try{
+    globalThis.FileReader=class { readAsBinaryString(result){this.onload({target:{result}})} };
+    const pack=await withReviewModules(async load=>(await load('dataLoader.ts')).parseCampaignReport(bytes));
+    const matched=ds.matchCampaigns(pack.lines,[adsRow()],start,finish);
+    assert.equal(matched.matched,1);
+    assert.equal(matched.campaigns[0].spend,1240.5);
+    assert.equal(pack.lines[0].date,start);
+  }finally{
+    if(original)globalThis.FileReader=original;
+    else delete globalThis.FileReader;
+  }
+});
+
+test('组合与参与人筛选分离，单品可往返，原始责任组不双算',()=>{
+  const blank=scope.resetScope({startDate:start,endDate:finish});
+  const solo=row(200,'A','',{manager:'甲'}),shared=row(500,'B','',{manager:'甲/乙'});
+  const set=[solo,shared];
+  assert.equal(set.filter(scope.scopeMatcher({...blank,managers:['甲']})).length,2);
+  assert.deepEqual(set.filter(scope.scopeMatcher(scope.descend(blank,'manager',['甲']).after)),[solo]);
+  assert.deepEqual(set.filter(scope.scopeMatcher({...blank,parentAsins:['单品 · B']})),[shared]);
+  assert.equal(set.filter(scope.scopeMatcher({...blank,countries:['__NONE__']})).length,0);
+  assert.deepEqual(scope.candidates(set,blank,'managers').map(r=>r[0]).sort(),['甲','乙'].sort());
+});
+test('毛利仍在增长也能独立触发曝光、点击、CTR、ACOS 恶化，缺明细不编趋势',async()=>{
+  const series=Array.from({length:14},(_,i)=>row(200,'A','P',{
+    date:'2026-12-'+String(i+1).padStart(2,'0'),ad_spend:20,impressions:i<7?2000:1200,
+    clicks:i<7?60:18,ad_sales:i<7?100:55,ad_orders:8,order_quantity:18,sessions:150,
+    sales_amount:450,fba_sellable_qty:800
+  }));
+  const diagnose=list=>s.queue(w.productList(list,[row(60)]),14,'2026-12-14')[0];
+  const item=diagnose(series);
+  assert.ok(item.delta>0);
+  const missing=diagnose(series.map(r=>({...r,gross_profit:0,missing_fields:['gross_profit']})));
+  assert.equal(missing.delta,null);
+  assert.ok(missing.signals.some(x=>x.title==='毛利待核'));
+  assert.ok(!missing.signals.some(x=>x.topic==='毛利'));
+  for(const name of ['广告曝光减少','广告点击减少','广告点击率下降','ACOS 恶化']){
+    assert.ok(item.signals.some(x=>x.title===name&&x.evidence.includes('→')),name);
+    assert.ok(!diagnose(series.map((r,i)=>i===9?{...r,ads_missing:true}:r)).signals.some(x=>x.title===name));
+    assert.ok(!diagnose(series.filter((_,i)=>i!==10)).signals.some(x=>x.title===name));
+  }
+  const other=row(210,'B','P',{fba_sellable_qty:800,ad_spend:0,clicks:0,impressions:0,ad_sales:0,ad_orders:0});
+  const list=s.queue(w.productList([...series,other,{...other,sid:'2',shop_name:'乙'},{...other,sid:'3',country:'英国'}],[row(60)]),14,'2026-12-14');
+  await withReviewModules(async load=>{
+    const {ParentAlerts,ParentVariants,parentGroups}=await load('components/ParentAlerts.tsx');
+    const grouped=parentGroups(list);assert.equal(grouped.length,2);
+    assert.equal(grouped[0].children.length,3);assert.equal(grouped[0].alerts.length,1);
+    const html=render(ParentAlerts,{items:list});
+    assert.match(html,/过程异常 1/);assert.match(html,/异常子体.*1 \/ 3/);
+    assert.doesNotMatch(html,/英国 · P/);
+    assert.match(html,/毛利增长仍预警 1/);
+    let selected;
+    const variants=ParentVariants({group:grouped[0],open:(p,tab)=>{selected=[p.key,tab]}});
+    const markup=renderToStaticMarkup(variants);
+    assert.match(markup,/点击.*CTR.*CPC/);
+    assert.equal((markup.match(/class="od-link"/g)||[]).length,3);
+    const walk=node=>Array.isArray(node)?node.flatMap(walk):node?.props?[node,...walk(node.props.children)]:[];
+    const controls=walk(variants).filter(x=>x.type==='button');
+    controls.find(x=>x.props.children==='广告点击率下降').props.onClick();
+    assert.deepEqual(selected,[item.key,'广告']);
+    controls.filter(x=>x.props.className==='od-link').at(-1).props.onClick();
+    assert.equal(selected[0],grouped[0].children.at(-1).key);
+  });
+});
+test('首页两个原表与广告、父体证据位同屏，已移除功能无入口',async()=>{
+  await withReviewModules(async load=>{
+    const {PLTable,TrafficTable,DashboardReports}=await load('components/TableRenderers.tsx');
+    const props={current:data.current,last:data.comparison[0].base,year:null,target:data.current,onOpenDetail:()=>{}};
+    const opened=[];
+    const reports=DashboardReports({...props,open:k=>opened.push(k)});
+    const [pl,ad]=reports.props.children;
+    assert.equal(pl.type,PLTable);assert.equal(ad.type,TrafficTable);
+    assert.equal(pl.props.current,data.current);assert.equal(ad.props.current,data.current);
+    pl.props.onOpenDetail();ad.props.onOpenDetail();assert.deepEqual(opened,['PL','Traffic']);
+    const html=render(desk.default,{view:'manage',data,targets,filters:{startDate:start,endDate:finish},reports,source:'本地'});
+    assert.match(html,/经营结构 · P&amp;L 核心业绩.*详细数据.*流量与广告效率.*详细数据/);
+    assert.equal((html.match(/>详细数据<|>\s+详细数据\s*</g)||[]).length,2);
+    const bar=render(nav.WorkspaceNav,{desktop:true,active:'manage'});
+    assert.doesNotMatch(bar+html,/运营团队|团队分工|行动复盘|新建行动|AI 顾问/);
+    assert.match(bar,/商品诊断/);
+  });
+});
+
+test('库存金额优先取原始分项成本，库龄与数量各自合计，缺价不计为零',async()=>{
+  const {inventorySnapshotFields}=await import('../shared/source-fields.mjs');
+  const age_raw=inventorySnapshotFields({category_level2:'小类',afn_fulfillable_quantity_price:'108.30',
+    afn_inbound_shipped_quantity_price:'18.90',inv_age_181_to_270_days:4,inv_age_181_to_270_price:'67.20'});
+  const raw={shop_name:'甲',country:'美国',brand:'品牌甲',asin:'X',parent_asin:'P',total_cost:142.5,unit_cost:10,
+    fulfillable:6,inbound_shipped:1,inbound_receiving:1,unsellable:0,age_raw};
+  const rows=u.cloudInventoryToRows([raw,{...raw,asin:'Y',shop_name:'乙,丙',total_cost:0,unit_cost:0,age_raw:null}]);
+  const m=stock.stockSnapshot(rows,'cost'),q=stock.stockSnapshot(rows);
+  assert.deepEqual([m.total,m.sellable,m.shipped,m.aged,m.priced,m.shared],[142.5,108.3,18.9,67.2,1,1]);
+  assert.deepEqual([q.total,q.sellable,q.shipped,q.aged],[16,12,2,4]);
+  assert.equal(rows[0].category_2,'小类');
+  assert.equal(stock.stockSnapshot(rows.slice(1),'cost').total,null);
+  const legacy=u.cloudInventoryToRows([{fulfillable:6,total_cost:18,total_onhand:9,age_raw:{age_365_plus:1}}]);
+  assert.equal(stock.stockSnapshot(legacy,'cost').sellable,12);
+  assert.equal(stock.stockSnapshot(legacy,'cost').aged,2);
+  const zero=u.cloudInventoryToRows([{fulfillable:0,total_cost:0,total_onhand:0}]);
+  assert.equal(stock.stockSnapshot(zero,'cost').total,0);
+  const filters=scope.resetScope({startDate:start,endDate:finish});
+  const html=render(desk.default,{view:'manage',targets:[],filters,inventory:rows,data:{...data,stockDate:finish}});
+  const panel=html.slice(html.indexOf('aria-label="库存仪表盘"'));
+  assert.match(panel,/aria-pressed="true">库存金额.*库存数量.*品牌.*站点.*二级类目.*父体.*子体.*142.5.*总库存缺成本 1 行.*品牌 · FBA 总库存排名.*品牌库龄结构.*品牌库存明细.*可售天数分布/);
+  assert.doesNotMatch(panel,/目标|达成率|同比|环比|NaN|Infinity/);
+});
+test('库存按各维度重组保持总额，逐级筛选保留无销量子体和共享仓',()=>{
+  const base={brand:'甲',country:'美国',shop_name:'A',category_2:'厨房',parent_asin:'P',asin:'C',fulfillable:5,unit_cost:3};
+  const rows=u.cloudInventoryToRows([base,{...base,asin:'D',fulfillable:2},{...base,shop_name:'B',brand:'乙'},
+    {...base,shop_name:'X,Y',country:'英国,德国',parent_asin:'Q',asin:'E',fulfillable:4}]);
+  for(const d of Object.keys(stock.stockDimensions)){
+    for(const unit of ['cost','qty']){
+      const {groups,summary}=stock.groupStock(rows,d,unit);
+      assert.equal(groups.reduce((s,r)=>s+r.total,0),summary.total);
+      assert.equal(summary.total,unit==='cost'?48:16);
+      within(groups.reduce((s,r)=>s+r.share,0),1);
+    }
+  }
+  const path=['brand','country','category_2','parent_asin'].map(d=>({dimension:d,id:JSON.stringify(stock.stockParts(rows[0],d))}));
+  const selected=stock.selectStock(rows,path,'');
+  assert.equal(stock.groupStock(selected,'asin','qty').groups.length,2);
+  assert.equal(stock.groupStock(rows,'asin','qty').groups.length,4);
+  assert.equal(stock.selectStock(rows,path,'d')[0].asin,'D');
+  assert.equal(stock.selectStock(rows,path,'无匹配').length,0);
+});
+
+test('本地库存表按中文表头读取站点、二级类目和分项金额，筛选货值缺口',async()=>{
+  const XLSX=await import('xlsx');
+  const book=XLSX.utils.book_new();
+  const source={品牌:'甲',店铺:'店一',站点:'美国',二级类目:'箱包',父体:'P',子体:'A',库存数量:10,库存金额:'1,000.20',FBA可售:9,FBA可售金额:899.5};
+  XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([source,{...source,子体:'B',库存金额:'',FBA可售金额:''}]),'库存');
+  const original=globalThis.FileReader;
+  try{
+    globalThis.FileReader=class {readAsBinaryString(result){this.onload({target:{result}})}};
+    const {data:rows}=await withReviewModules(async load=>(await load('dataLoader.ts')).parseInventoryData(XLSX.write(book,{type:'binary',bookType:'xlsx'})));
+    const r=rows[0];
+    assert.deepEqual([r.country,r.category_2,r.parent_asin,r.asin],['美国','箱包','P','A']);
+    const summary=stock.stockSnapshot(rows,'cost');
+    assert.deepEqual([summary.total,summary.sellable,summary.shipped,summary.aged],[1000.2,899.5,null,null]);
+    assert.deepEqual(stock.selectStock(rows,[],'','有货缺成本').map(r=>r.asin),['B']);
+  }finally{
+    if(original)globalThis.FileReader=original;
+    else delete globalThis.FileReader;
+  }
+});
+test('缺快照保留分组可售量，同店子体跨日仅取末次归属与库存',()=>{
+  const a=row(1,'A','P',{brand:'旧',fba_sellable_qty:100});
+  const b={...a,date:finish,brand:'新',fba_sellable_qty:20};
+  const grouped=stock.groupCoverage([a,b],31,'brand');
+  assert.deepEqual(grouped.map(g=>[g.name,g.qty,g.cover]),[['新',20,31]]);
 });

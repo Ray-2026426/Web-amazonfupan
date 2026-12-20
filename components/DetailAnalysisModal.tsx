@@ -2771,6 +2771,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
              {type !== 'Inventory' && (
                 <PromptSettingsModal
                     isOpen={aiPromptModalOpen}
+                    showChatApiSettings
                     onClose={() => setAiPromptModalOpen(false)}
                     configKey={type === 'PL' ? SUBTABLE_PL_AI_KEY : SUBTABLE_TRAFFIC_AI_KEY}
                     title={type === 'PL' ? '子表 AI：P&L 提示词' : '子表 AI：流量与广告提示词'}

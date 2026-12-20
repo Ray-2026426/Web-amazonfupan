@@ -1047,7 +1047,8 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
         const num = (key: string) => Number(row[key]) || 0;
         const text = (key: string) => (row[key] === null || row[key] === undefined ? '' : String(row[key]));
         const buckets = ageBucketsOf(row.age_raw);
-        const unitCost = num('unit_cost');
+        const detail=(row.age_raw as {detail?:Record<string,unknown>})?.detail;
+        const quotedUnit = num('unit_cost');
         const fulfillable = num('fulfillable');
         const reserved = num('reserved');
         const inboundShipped = num('inbound_shipped');
@@ -1058,14 +1059,19 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
         // 领星有时不返回 total_onhand_quantity：用各状态相加兜底，避免「FBA 总库存」空白
         const componentTotal = fulfillable + reserved + inboundShipped + inboundReceiving + inboundWorking + researching + unsellable;
         const totalOnhand = num('total_onhand') || componentTotal;
-        const totalCost = num('total_cost') || totalOnhand * unitCost;
+        const totalCost = num('total_cost') || totalOnhand * quotedUnit;
+        // 只有总成本时，按本条库存的平均单位成本估算状态与库龄金额。
+        const unitCost = quotedUnit || (totalOnhand>0 ? totalCost/totalOnhand : 0);
+        const cost=(field:string,qty:number)=>Number(detail?.[field])||qty*unitCost;
+        const missingTotal = row.total_onhand==null && !componentTotal && row.fulfillable==null;
         const ageFields: Record<string, number> = {};
         for (const range of AGE_RANGES) {
             ageFields[`${range.field}_qty`] = buckets[range.field];
-            ageFields[`${range.field}_cost`] = buckets[range.field] * unitCost;
+            ageFields[`${range.field}_cost`] = cost(range.field+'_cost',buckets[range.field]);
         }
         return {
             missing_fields: [
+                ...(missingTotal ? ['fba_total_qty','fba_total_cost'] : []),
                 ...(!row.age_raw || !Object.values(buckets).some(v=>v>0) ? ['age'] : []),
                 ...(row.fulfillable==null ? ['fba_sellable_qty'] : []),
                 ...(row.inbound_shipped==null ? ['fba_inbound_shipped_qty'] : []),
@@ -1084,7 +1090,7 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
             style: '',
             attribute: '',
             category_1: '',
-            category_2: '',
+            category_2: text('category_2') || text('sub_category') || String(detail?.category_2||''),
             category_3: '',
             brand: text('brand'),
             manager: text('manager'),
@@ -1094,22 +1100,22 @@ export const cloudInventoryToRows = (raw: Record<string, unknown>[]): InventoryR
             fba_available_qty: fulfillable,
             fba_available_cost: fulfillable * unitCost,
             fba_sellable_qty: fulfillable,
-            fba_sellable_cost: fulfillable * unitCost,
+            fba_sellable_cost: cost('fba_sellable_cost',fulfillable),
             fbm_sellable_qty: 0,
             fbm_sellable_cost: 0,
             fba_reserved_qty: reserved,
-            fba_reserved_cost: reserved * unitCost,
+            fba_reserved_cost: cost('fba_reserved_cost',reserved),
             fba_transferring_qty: inboundWorking,
             fba_transferring_cost: inboundWorking * unitCost,
             fba_inbound_working_qty: inboundWorking,
             fba_inbound_shipped_qty: inboundShipped,
-            fba_inbound_shipped_cost: inboundShipped * unitCost,
+            fba_inbound_shipped_cost: cost('fba_inbound_shipped_cost',inboundShipped),
             fba_inbound_receiving_qty: inboundReceiving,
-            fba_inbound_receiving_cost: inboundReceiving * unitCost,
+            fba_inbound_receiving_cost: cost('fba_inbound_receiving_cost',inboundReceiving),
             fba_pending_qty: inboundShipped + inboundReceiving,
             fba_pending_cost: (inboundShipped + inboundReceiving) * unitCost,
             fba_unsellable_qty: unsellable,
-            fba_unsellable_cost: unsellable * unitCost,
+            fba_unsellable_cost: cost('fba_unsellable_cost',unsellable),
             ...ageFields,
             awd_total_qty: 0,
             awd_total_cost: 0,

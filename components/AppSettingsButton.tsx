@@ -13,6 +13,7 @@ import {
 } from './appSettings';
 import { useEscClose } from './useEscClose';
 
+const FieldManager=React.lazy(()=>import('./FieldManager'));
 function TimingDetails() {
     const [rows, setRows] = useState(timingSummary);
     return <details className="text-[11px] text-slate-600" onToggle={e=>{if(e.currentTarget.open)setRows(timingSummary())}}>
@@ -31,6 +32,7 @@ function TimingDetails() {
 export const AppSettingsButton: React.FC<{
     /** 云端数据源相关：原来是顶栏的一排按钮，现在收进设置面板 */
     cloudEnabled?: boolean;
+    fieldToken?:string;
     hasCloudToken?: boolean;
     onRefreshCloud?: () => void;
     cloudConnected?: boolean;
@@ -47,7 +49,8 @@ export const AppSettingsButton: React.FC<{
     /** 毛利修正：把 FBA 国际运费加回毛利 */
     addBackFbaFee?: boolean;
     onToggleFbaFee?: (next: boolean) => void;
-}> = ({ cloudEnabled = false, hasCloudToken, onRefreshCloud, cloudConnected = false, cloudLoading = false, cloudCutoff = '', cloudLastSync = '', dataSource = 'cloud', onChangeDataSource, onOpenCloudLogin, onOpenCloudAdmin, addBackFbaFee = true, onToggleFbaFee }) => {
+}> = ({ fieldToken, cloudEnabled = false, hasCloudToken, onRefreshCloud, cloudConnected = false, cloudLoading = false, cloudCutoff = '', cloudLastSync = '', dataSource = 'cloud', onChangeDataSource, onOpenCloudLogin, onOpenCloudAdmin, addBackFbaFee = true, onToggleFbaFee }) => {
+    const [fields,setFields]=useState(false);
     const [open, setOpen] = useState(false);
     const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
     const panelRef = useRef<HTMLDivElement>(null);
@@ -76,6 +79,7 @@ export const AppSettingsButton: React.FC<{
 
     return (
         <div ref={panelRef} className="relative">
+            {fields&&<React.Suspense fallback={<span role="status">读取字段…</span>}><FieldManager token={fieldToken} close={()=>setFields(false)} /></React.Suspense>}
             {open && (
                 <div className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-9rem)] w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
                     <div className="mb-3 flex items-center justify-between">
@@ -90,6 +94,7 @@ export const AppSettingsButton: React.FC<{
                         </button>
                     </div>
 
+                    <button type="button" className="tl-primary w-full mb-3" onClick={()=>{setOpen(false);setFields(true)}}>领星字段管理</button>
                     <div className="space-y-3">
                         <div>
                             <div className="mb-1.5 text-[11px] font-semibold text-slate-500">外观</div>

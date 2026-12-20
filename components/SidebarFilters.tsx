@@ -25,10 +25,9 @@ const UserGuideModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: () => v
     if (!isOpen) return null;
     const steps = [
         { title: "1. 数据接入", icon: <Layers className="w-5 h-5 text-blue-500" />, content: "点击右上角的数据源按钮。支持业绩报告、库存报告、退货及评论报告。" },
-        { title: "2. 全局筛选", icon: <Filter className="w-5 h-5 text-indigo-500" />, content: "侧边栏筛选器采用 Excel 逻辑：默认全选（包含未分类数据）。取消勾选特定项可排除数据。" },
-        { title: "3. 核心看板", icon: <CalendarRange className="w-5 h-5 text-purple-500" />, content: "P&L、流量、库存三大核心报表。自动计算同环比。" },
+        { title: "2. 报表筛选", icon: <Filter className="w-5 h-5 text-indigo-500" />, content: "默认全选，包含未分类数据。可取消勾选以排除特定项。" },
+        { title: "3. 核心看板", icon: <CalendarRange className="w-5 h-5 text-purple-500" />, content: "业绩和流量可查看同比、环比。库存按快照查看金额或数量。" },
         { title: "4. 深度透视", icon: <Search className="w-5 h-5 text-green-500" />, content: "点击表格标题的 '详细数据' 按钮，进入多维透视与 AI 诊断模式。" },
-        { title: "5. AI 顾问", icon: <BookOpen className="w-5 h-5 text-yellow-500" />, content: "点击顶部星形按钮，向 AI 顾问提问。" }
     ];
     return (
         <div role="dialog" aria-modal="true" aria-label="筛选帮助" tabIndex={-1} className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in zoom-in duration-200" onClick={onClose}>
@@ -463,7 +462,7 @@ export const SidebarFilters: React.FC<SidebarProps> = ({ data, inventoryData = [
         <div className="tl-filters">
             <UserGuideModal isOpen={isGuideOpen} onClose={()=>setIsGuideOpen(false)}/>
             <div className="tl-filters-head">
-                <span><SlidersHorizontal size={14}/>全局筛选</span>
+                <span><SlidersHorizontal size={14}/>报表筛选</span>
                 {hasActiveFilters&&<button onClick={clearAllFilters}>重置</button>}
             </div>
             <div className="tl-filter-scroll">

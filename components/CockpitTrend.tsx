@@ -16,7 +16,7 @@ const tick=(k:Indicator,v:number)=>isRatio(k)?pct(v):
     (Math.abs(v)>=10000?number.format(v/10000)+'万':number.format(v));
 const range=(p:Point)=>p.from===p.to?p.from:p.from+' 至 '+p.to;
 
-function useHistory(data:AnalysisData,source:HistorySource|undefined,filters:FilterState,corrected:boolean) {
+export function useHistory(data:AnalysisData,source:HistorySource|undefined,filters:FilterState,corrected:boolean) {
     const token=source?.token;
     const {from,end,grain,extra}=trendWindow(data,filters.startDate,!!token);
     const remote=extra && !!token;

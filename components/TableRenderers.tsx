@@ -17,6 +17,13 @@ interface TableProps {
   onOpenKeywordAnalysis?: () => void; // New Prop
 }
 
+export function DashboardReports({open,...props}:TableProps&{open:(type:'PL'|'Traffic')=>void}){
+    return <div className="tl-report-pair" aria-label="经营结构与广告报表">
+        <PLTable {...props} onOpenDetail={()=>open('PL')}/>
+        <TrafficTable {...props} onOpenDetail={()=>open('Traffic')}/>
+    </div>;
+}
+
 // Helper to render the small comparison lines
 const ComparisonLine = ({ 
     label, 
@@ -104,16 +111,16 @@ const TransposedTable = ({
         return fallback;
     };
     return (
-        <div className="overflow-hidden rounded-3xl border border-white/80 bg-white shadow-[0_24px_70px_-42px_rgba(15,23,42,0.45)] ring-1 ring-slate-200/70">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-[linear-gradient(135deg,#0f172a_0%,#172554_100%)] px-5 py-4 text-white">
+        <div className="tl-original-table">
+            <div className="tl-table-heading">
                 <h3 className="text-sm font-bold tracking-[0.08em]">{title}</h3>
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                    <button type="button" onClick={() => setShowColumns(v => !v)} className="rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-white">显示列</button>
+                    <button type="button" onClick={() => setShowColumns(v => !v)} className="tl-table-columns">显示列</button>
                     {customAction}
                     {onOpenDetail && (
                         <button 
                             onClick={onOpenDetail}
-                            className="inline-flex items-center gap-1.5 rounded-2xl bg-sky-500 px-3 py-2 text-xs font-semibold text-white shadow-lg shadow-sky-500/20 transition-colors hover:bg-sky-400"
+                            aria-label={title+' · 详细数据'} className="tl-primary"
                         >
                             <Search className="w-3.5 h-3.5" />
                             详细数据
@@ -324,7 +331,7 @@ export const PLTable: React.FC<TableProps> = ({ current, last, year, onOpenDetai
 
     const allColumns = [...columns, ...costColumns];
 
-    return <TransposedTable title="P&L 核心业绩" columns={allColumns} onOpenDetail={onOpenDetail} />;
+    return <TransposedTable title="经营结构 · P&L 核心业绩" columns={allColumns} onOpenDetail={onOpenDetail} />;
 };
 
 export const TrafficTable: React.FC<TableProps> = ({ current, last, year, onOpenDetail, onOpenKeywordAnalysis }) => {

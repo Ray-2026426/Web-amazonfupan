@@ -9,11 +9,11 @@ export const indicators = {
 export type Indicator = keyof typeof indicators;
 export const keys = Object.keys(indicators) as Indicator[];
 export const lenses = {
-    overall:'整体', brand:'品牌', manager:'负责人', categorySite:'二级类目 × 站点', siteParent:'站点 × 父体'
+    overall:'整体', brand:'品牌', category:'二级类目', shop:'店铺', manager:'负责人', categorySite:'二级类目 × 站点', siteParent:'站点 × 父体'
 };
 export type Lens = keyof typeof lenses|'variant';
 const axes = {
-    overall:['country'], brand:['brand'], manager:['manager'],
+    overall:['country'], brand:['brand'], category:['sub_category'], shop:['shop_name'], manager:['manager'],
     categorySite:['sub_category','country'], siteParent:['country','parent_asin']
 } as const;
 export type TrendRow = ScopedRow & Pick<DataRow,Measure|'missing_fields'|'granularity'|'fba_international_fee'>;

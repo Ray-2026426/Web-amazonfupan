@@ -55,8 +55,8 @@ function exportGroups(groups:Contribution[],dimension:Dimension,field:Measure,da
 }
 
 type Props={key?:string;data:AnalysisData;targets:TargetRow[];products:Diagnosis[];start:string;finish:string;
-    version:string;open:(p:Diagnosis)=>void;follow:(p:Diagnosis)=>void;tracked:(p:Diagnosis)=>boolean};
-export default function ContributionBoard({data,targets,products,start,finish,version,open,follow,tracked}:Props){
+    version:string;open:(p:Diagnosis)=>void};
+export default function ContributionBoard({data,targets,products,start,finish,version,open}:Props){
     const [expanded,setExpanded]=useState(false);
     const evidence=React.useRef<HTMLElement>(null);
     const lastSelection=React.useRef<HTMLButtonElement>(null);
@@ -190,7 +190,7 @@ export default function ContributionBoard({data,targets,products,start,finish,ve
                         <p>{diag?.signals[0]?.evidence||item.status||'查看证据与样本覆盖'}</p>
                     </div>}
                     {diag?.signals.length>0&&<small>先查 · {diag.signals[0].next}</small>}
-                    {diag?<div className="od-between"><button className="od-link" onClick={()=>open(diag)}>查看诊断 <ArrowUpRight size={15}/></button><button className="od-primary" onClick={()=>follow(diag)}>{tracked(diag)?'查看行动':'建立跟进'}</button></div>:
+                    {diag?<div className="od-between"><button className="od-link" onClick={()=>open(diag)}>查看诊断 <ArrowUpRight size={15}/></button></div>:
                         <small>缺少可关联的本期明细，请检查数据范围与店铺归属。</small>}
                 </>:<small>当前维度暂无可比对象</small>}
             </aside>

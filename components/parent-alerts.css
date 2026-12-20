@@ -1,0 +1,28 @@
+.pa,.pa-grid{display:grid;gap:var(--tl-gap);min-width:0}
+.pa-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.pa-controls input,.pa-controls select{background:var(--bg);border:1px solid var(--border);padding:7px 12px;border-radius:9px;font-size:13px;min-width:0}
+.pa-card[data-expanded=true]{grid-column:1/-1;border-color:var(--tl-brand)}
+.pa-card:hover{border-color:var(--tl-brand)}
+.od .pa-open{display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;padding:18px;gap:14px}
+.pa-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center}
+.pa-head b,.pa-proof,.tl-deviations span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.pa-head b{font-size:15px}.pa-head img{width:42px;height:42px;object-fit:contain}
+.pa-card[data-expanded=true] .pa-proof{white-space:normal}
+.pa-stats,.pa-tags{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
+.pa-stats{justify-content:space-between;color:var(--sub);padding:10px 12px;border-radius:8px;background:var(--soft)}
+.pa-up{font-size:13px;color:var(--good)}
+.pa-stats b{color:var(--ink);margin-left:4px;font-size:15px}
+.pa-stats span:last-child{color:var(--accent);font-weight:600}
+.pa-tags span{background:var(--wash);color:var(--accent);border-radius:6px;padding:3px 8px;font-size:12px}
+.pa-table{max-height:490px}.pa-table td:first-child small{white-space:normal;max-width:235px}
+.pa-table td:nth-child(10){min-width:175px;white-space:normal;text-align:left}
+.pa-table td:nth-child(10) button.od-tag{display:inline-flex;margin:2px}
+.tl-deviations{display:grid;gap:6px;padding:2px 16px 15px}
+.od .tl-deviations button{display:grid;grid-template-columns:minmax(80px,1fr) 1.4fr minmax(80px,.72fr);text-align:left;padding:6px 0;font-size:13px}
+.tl-deviations b{text-align:right}.tl-deviations>button:hover{background:var(--wash)}
+.tl-deviations i{position:relative;display:block;height:14px;background:linear-gradient(90deg,transparent 49.7%,var(--border) 49.7% 50.3%,transparent 50.3%)}
+.tl-deviations i i{position:absolute;height:9px;top:2px;border-radius:3px}
+.tl-report-pair{display:grid;gap:var(--tl-gap);grid-template-columns:minmax(0,1fr);scroll-margin-top:10px}
+.tl-report-pair th,.tl-report-pair td{min-width:132px;letter-spacing:normal;padding:12px}
+.tl-report-pair td>div:first-child{font-family:var(--tl-font);font-size:16px}
+@container (max-width:840px){.pa-grid{grid-template-columns:minmax(0,1fr)}.pa-stats{font-size:12px}.pa-controls input{width:160px}}

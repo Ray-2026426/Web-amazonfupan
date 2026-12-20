@@ -15,12 +15,14 @@
  *   manifest.json       —— 已同步过的日期、最近一次同步状态（给前端显示"数据截至日"）
  *   runs/<ts>.json      —— 每次运行的审计日志（调用次数、校验结果、耗时）
  */
+import {sourceArchive,writeFieldBundle} from './source-archive.mjs';
+import {productParams,profitParams} from './report-params.mjs';
 import {fetchReportPages,readPatchDay,retryTransient,validateRunMode} from './report-pages.mjs';
 import { fetchByShop, salesCheck, valueOfAmount, orderIdentity } from './sales-checks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createClient } from '../lingxing-client.mjs';
+import { createClient, getFieldClient } from '../lingxing-client.mjs';
 import {
     abs,
     aggregateRows,
@@ -52,8 +54,13 @@ const FIXTURES = has('fixtures');
 const DRY_RUN = has('dry-run');
 /** 补丁模式：只拉订单利润，回填 FBA 国际运费 + 补成本行，不动产品表现 */
 const PATCH = has('cost-only');
-const UPLOAD = has('upload') || !!process.env.SUPABASE_URL;
-const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const FIELDS_ONLY = has('fields-only');
+const WITH_STOCK = has('with-inventory');
+if(WITH_STOCK && (!FIELDS_ONLY||has('currency')))throw Error('合并三表仅用于本地字段采集，币种由环境配置');
+if(FIELDS_ONLY && (PATCH || DRY_RUN || has('upload') || FIXTURES || has('shops-limit')))
+    throw Error('字段采集单独运行，仅保存在本地，不能混用上传、局部或试跑参数');
+const UPLOAD = !FIELDS_ONLY && (has('upload') || !!process.env.SUPABASE_URL);
+const SUPABASE_URL = FIELDS_ONLY ? '' : (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY || '';
 const KEEP_ZERO = has('include-zero');
 const SHOP_LIMIT = Number(arg('shops-limit', '0')) || 0;
@@ -91,39 +98,46 @@ let runContext = null;
 /* --------------------------- 取数：MCP --------------------------- */
 let client = null;
 function getClient() {
-    if (!client) client = createClient({ intervalMs: 1300 });
+    if (!client) client = FIELDS_ONLY ? getFieldClient() : createClient({ intervalMs: 1300 });
     return client;
 }
 
-function fetchPaged(toolId,baseParams) {
-    return fetchReportPages(toolId,baseParams,{pageSize:PAGE,call:(tool,args)=>{
+async function fetchPaged(toolId,baseParams) {
+    const rawPages=[];
+    const result=await fetchReportPages(toolId,baseParams,{pageSize:PAGE,call:async(tool,args)=>{
         calls++;
-        return getClient().call(tool,args);
+        const page=await getClient().call(tool,args);
+        if(!DRY_RUN)rawPages.push(page);
+        return page;
     }});
+    return {...result,rawPages};
+}
+const archiveFor=(source,date)=>DRY_RUN ? null : sourceArchive(source,date,CURRENCY,{upload:UPLOAD});
+function keepPages(archive,sid,result){
+    if(!archive)return;
+    for(const raw of result.rawPages||[result])archive.append(sid,raw);
+}
+async function publishArchive(archive){
+    const m=await archive.publish();
+    log(m.date+' '+m.source+' 归档 '+m.rows+' 行 · '+m.fields.length+' 个字段路径');
+    if(FIELDS_ONLY)log(path.join('.lingxing-probe','archives',m.source,m.currency,m.date,m.id,'manifest.json'));
+    return m;
 }
 
 /** 订单利润的公共参数（全量与逐店铺回退共用） */
-const orderProfitParams = (date) => ({
-    start_date: date,
-    end_date: date,
-    currency_type: CURRENCY,
-    summary_field: 'msku',
-    turn_on_summary: '1',
-    sort_type: 'desc',
-    source_service: 'mcp',
-    external_service_mark: 1,
-    date_summary_type: 1,
-    search_type: 2,
-    service_type: 1,
-});
+const orderProfitParams = date => profitParams(date,CURRENCY);
 
 /**
  * 拉某天的订单利润。
  * 大促日单日行数可能超过领星单次可翻页上限（实测出现 1000/1410 分页不完整），
  * 这时退回「逐店铺」查询：每个店铺行数少，能完整取回。
  */
-async function fetchOrderProfit(date, shops) {
-    const byShop=()=>fetchByShop(shops,sid=>fetchPaged('query_order_profit_list',{...orderProfitParams(date),sids:sid}));
+async function fetchOrderProfit(date, shops, archive) {
+    const byShop=()=>fetchByShop(shops,async sid=>{
+        const result=await fetchPaged('query_order_profit_list',{...orderProfitParams(date),sids:sid});
+        keepPages(archive,sid,result);
+        return result;
+    });
     if(SHOP_LIMIT>0)return byShop();
     try {
         const result=await fetchPaged('query_order_profit_list', orderProfitParams(date));
@@ -131,7 +145,7 @@ async function fetchOrderProfit(date, shops) {
             const identity=orderIdentity(row);
             return (!identity.sid||identity.asinCount>1)&&(hasMeaningfulCost(row)||abs(row.shared_fba_international_inbound_fee)>0.005);
         });
-        if(!ambiguous)return result;
+        if(!ambiguous){keepPages(archive,null,result);return result}
         log(date+' 成本归属不唯一，按店铺重取');
     } catch (error) {
         if (!String(error.message || '').includes('分页不完整')) throw error;
@@ -344,7 +358,8 @@ async function runPatch({ dates, usedShops, startedAt, range }) {
                 log(`${date} 云端还没有数据，跳过（先用回补任务把这天补上）`);
                 continue;
             }
-            const op = await fetchOrderProfit(date, usedShops);
+            const archive=archiveFor('op',date);
+            const op = await fetchOrderProfit(date, usedShops,archive);
             const costMap = mergeOrderProfit(op.list);
             for (const [key, value] of extractProductLinks(op.list)) links.set(key, value);
             const present = new Set(existing.map((row) => `${row.sid}|${row.asin}`));
@@ -365,6 +380,7 @@ async function runPatch({ dates, usedShops, startedAt, range }) {
 
             const expected = valueOfAmount(op.total_sum?.gross_profit);
             const actual = rows.reduce((sum, row) => sum + num(row.gross_profit), 0);
+            await publishArchive(archive);
             await postgrest('rpc/replace_fact_daily', {
                 p_date: date,
                 p_currency: CURRENCY,
@@ -430,6 +446,7 @@ async function main() {
         ? { from: CLI_DATES.slice().sort()[0], to: CLI_DATES.slice().sort().slice(-1)[0] }
         : explicitRange ? { from: arg('from'), to: arg('to') } : defaultRange(CLI_DAYS || controls.settings.lookback_days || 3);
     const dates = CLI_DATES.length ? [...new Set(CLI_DATES)].sort() : datesBetween(range.from, range.to);
+    if(WITH_STOCK && dates.length!==1)throw Error('合并字段目录需要单个业绩日期');
     if (!dates.length || dates.length > (PATCH ? 400 : 90)) throw new Error(`同步日期范围必须是 1–${PATCH ? 400 : 90} 天`);
     runContext = { startedAt, range };
     log(`范围 ${range.from} ~ ${range.to}（${dates.length} 天${CLI_DATES.length ? '，按指定日期列表' : ''}），币种 ${CURRENCY}${FIXTURES ? '，离线模式' : ''}${PATCH ? '，补丁模式（只回填运费与成本行）' : ''}`);
@@ -459,14 +476,18 @@ async function main() {
     /** 每天拿「我算的毛利合计」和「领星自己返回的 total_sum」对账 */
     const reconciliations = [];
     const audits = [];
+    const archives=[];
 
     for (const date of dates) {
+        const performance=archiveFor('pp',date),profit=archiveFor('op',date);
+        if(!DRY_RUN)archives.push(performance,profit);
         // 1) 订单利润 → 成本
         let op;
         if (FIXTURES) {
             op = readFixture(date, 'order-profit-msku.json') || { list: [] };
+            keepPages(profit,null,op);
         } else {
-            op = await fetchOrderProfit(date, usedShops);
+            op = await fetchOrderProfit(date, usedShops,profit);
         }
         const costMap = mergeOrderProfit(op.list);
         for (const [key, value] of extractProductLinks(op.list)) productLinks.set(key, value);
@@ -487,17 +508,7 @@ async function main() {
                 try {
                     payload = await retryTransient(async (attempt) => {
                         if (attempt > 1) log(`  ${date} 店铺 ${sid} 第 ${attempt} 次重取`);
-                        return fetchPaged('query_product_performance_asin_lists', {
-                            start_date: date,
-                            end_date: date,
-                            date_view_type: 'day',
-                            date_view_order_type: 1,
-                            summary_field: 'asin',
-                            turn_on_summary: 1,
-                            currency_code: CURRENCY,
-                            date_range_type: 0,
-                            sids: sid,
-                        });
+                        return fetchPaged('query_product_performance_asin_lists', productParams(date,CURRENCY,sid));
                     });
                 } catch (e) {
                     failedShopCalls += 1;
@@ -505,6 +516,7 @@ async function main() {
                     continue;
                 }
             }
+            keepPages(performance,sid,payload);
             rawPPRows += (payload.list || []).length;
             if (payload.total_sum?.amount !== undefined) {
                 const amount = (payload.list || []).reduce((sum, row) => sum + num(row.amount), 0);
@@ -648,6 +660,18 @@ async function main() {
         log('--dry-run：不写文件');
         return { snapshot, report, sizeMB };
     }
+
+    const catalogs=[];
+    for(const archive of archives){
+        const m=await publishArchive(archive);
+        if(WITH_STOCK)catalogs.push(m);
+    }
+    if(WITH_STOCK){
+        const {inventoryArchive}=await import('./inventory.mjs');
+        const output=writeFieldBundle([...catalogs,inventoryArchive]);
+        log('三表字段目录 '+path.relative(ROOT,output));
+    }
+    if(FIELDS_ONLY)return;
 
     // 5) 落盘
     fs.mkdirSync(OUT_DIR, { recursive: true });
