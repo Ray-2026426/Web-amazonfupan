@@ -13,6 +13,8 @@ export interface DataRow {
   sub_category: string;
   parent_asin: string;
   child_asin: string;
+  sku?: string;
+  msku?: string;
   product_name: string; // New: 品名
   
   // Metrics
@@ -92,6 +94,8 @@ export interface TargetRow {
   sub_category: string; 
   parent_asin: string;  
   child_asin: string;   
+  sku?: string;
+  msku?: string;
   product_name: string;
 
   month: string; // YYYY-MM
@@ -259,6 +263,9 @@ export interface FilterState {
   parentAsins: string[];
   childAsins: string[];
   productNames: string[]; // New
+  query?: string;
+  queryField?: 'asin' | 'parent' | 'name' | 'sku';
+  queryFuzzy?: boolean;
 }
 
 /** 导入时填写的数据覆盖区间；序时只用 dataEndDate */

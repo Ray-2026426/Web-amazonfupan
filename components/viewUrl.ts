@@ -37,6 +37,13 @@ export const readViewFromUrl = (): UrlView => {
         const values = query.get(key+'List')==='1' ? query.getAll(key) : raw.split(',').map(item => item.trim()).filter(Boolean);
         if (values.length) (filters as Record<string, string[]>)[field] = values;
     }
+    const search = (query.get('q') || '').trim();
+    if (search) {
+        filters.query = search;
+        const field = query.get('qf');
+        filters.queryField = field === 'parent' || field === 'name' || field === 'sku' ? field : 'asin';
+        filters.queryFuzzy = query.get('exact') !== '1';
+    }
     const requestedStart = query.get('from') || '';
     const requestedEnd = query.get('to') || '';
     const start = isCalendarDate(requestedStart) ? requestedStart : '';
@@ -54,7 +61,7 @@ export const readViewFromUrl = (): UrlView => {
 
 export const hasViewInUrl = (): boolean => {
     const query = params();
-    return ['mode', 'from', 'to', ...Object.keys(LIST_KEYS)].some(key => query.has(key));
+    return ['mode', 'from', 'to', 'q', ...Object.keys(LIST_KEYS)].some(key => query.has(key));
 };
 
 export const toQuery = (mode: PeriodMode, filters: FilterState, currentOwners=false): string => {
@@ -70,6 +77,11 @@ export const toQuery = (mode: PeriodMode, filters: FilterState, currentOwners=fa
             query.set(key+'List','1');
             for(const value of values)query.append(key,value);
         } else query.set(key, values.join(','));
+    }
+    if (filters.query?.trim()) {
+        query.set('q', filters.query.trim());
+        if (filters.queryField && filters.queryField !== 'asin') query.set('qf', filters.queryField);
+        if (filters.queryFuzzy === false) query.set('exact', '1');
     }
     return query.toString();
 };

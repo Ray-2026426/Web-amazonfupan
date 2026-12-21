@@ -1,15 +1,15 @@
 import type {DataRow,FilterState,InventoryRow} from '../types';
-import {inventoryShops} from '../utils';
+import {inventoryShops,isPanEuWarehouse} from '../utils';
 import {productKey} from './workbench';
-import {activeFields,scopeMatcher} from './workbenchScope';
+import {hasScope,scopeMatcher} from './workbenchScope';
 
 const key=(shop:string,asin:string)=>JSON.stringify([shop?.trim().toUpperCase(),asin?.trim().toUpperCase()]);
 export const inventoryMember=(s:InventoryRow)=>({
     ...s,date:'',child_asin:s.asin,sub_category:s.category_2,
-    country:inventoryShops(s.shop_name).length>1?'共享仓':s.country
+    country:inventoryShops(s.shop_name).length>1?(isPanEuWarehouse(s)?'德国':'共享仓'):s.country
 });
 export function inventoryScope(stock:InventoryRow[],rows:DataRow[],filters:FilterState) {
-    if(!activeFields(filters).length)return stock;
+    if(!hasScope(filters))return stock;
     const ids=new Set(rows.filter(r=>r.sessions_status!=='cost_only'&&r.shop_name&&r.child_asin)
         .map(r=>key(r.shop_name,r.child_asin)));
     const match=scopeMatcher(filters);
@@ -17,7 +17,11 @@ export function inventoryScope(stock:InventoryRow[],rows:DataRow[],filters:Filte
         const shops=inventoryShops(s.shop_name);
         if(s.asin&&shops.some(shop=>ids.has(key(shop,s.asin))))return true;
         // 库存有货但本期无动销时用快照归属。共享仓只匹配一次，不拆分到站点。
-        return match(inventoryMember(s));
+        if(match(inventoryMember(s)))return true;
+        // 筛法国等小站点时，仍要带上共用的德国仓库存。
+        const countries=(filters.countries||[]).filter(c=>c && c!=='__NONE__');
+        return !!countries.length && isPanEuWarehouse(s) && countries.some(c=>['德国','法国','意大利','西班牙','荷兰','比利时','瑞典','波兰','爱尔兰','奥地利'].includes(c))
+            && match({...inventoryMember(s),country:countries.find(c=>['德国','法国','意大利','西班牙','荷兰','比利时','瑞典','波兰','爱尔兰','奥地利'].includes(c))||inventoryMember(s).country});
     });
 }
 
@@ -117,7 +121,7 @@ export function stockParts(r:StockIdentity,dimension:StockDimension){
     const parent=clean(r.parent_asin)==='未分配'&&clean(r.asin)!=='未分配'?'单品 · '+r.asin:clean(r.parent_asin);
     const shops=inventoryShops(r.shop_name);
     const shop=shops.sort().join('、')||'未分配';
-    const country=shops.length>1?'共享仓':clean(r.country);
+    const country=shops.length>1?(isPanEuWarehouse(r)?'德国':'共享仓'):clean(r.country);
     switch(dimension){
         case 'parent_asin':return [parent];
         case 'country':return [country];

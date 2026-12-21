@@ -109,6 +109,7 @@ html.dark .tl-wordmark{filter:brightness(0) invert(1)}
 .tl-report-fold>summary{cursor:pointer;font-weight:650;color:var(--tl-ink)}
 .tl-report-fold[open]>summary{margin-bottom:12px}
 .tl-calendar{flex-shrink:0;min-width:248px}
+.tl-calendar-bar{min-width:210px}
 .tl-stamp{gap:10px;font-size:13px;color:var(--tl-muted)}
 .tl-stamp details{position:relative}
 .tl-stamp summary{cursor:pointer;list-style:none}

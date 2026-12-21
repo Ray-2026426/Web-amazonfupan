@@ -10,6 +10,7 @@ interface DateRangePickerProps {
     periodMode: PeriodMode;
     canUseDay?:boolean;
     cutoff?:string;
+    bar?:boolean;
     onChange: (start: string, end: string, mode: PeriodMode) => void;
 }
 
@@ -66,7 +67,7 @@ const presetRanges = (mode: PeriodMode, cutoff?:string): { label: string; start:
     ];
 };
 
-export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange, canUseDay=true, cutoff }) => {
+export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, periodMode, onChange, canUseDay=true, cutoff, bar }) => {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<PeriodMode>(periodMode);
     const [pendingStart, setPendingStart] = useState<Date | null>(null);
@@ -123,10 +124,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
     /** 粒度文案统一用「已生效」的 periodMode，避免弹层里切了粒度但没应用时标签跟着变 */
     const modeLabel = (value: PeriodMode) => (value === 'day' ? '按天' : value === 'week' ? '按周' : '按月');
 
-    const triggerText = `${startIso} → ${endIso}`;
+    const triggerText = `${startIso} - ${endIso}`;
 
     return (
-        <div className="tl-calendar relative" ref={rootRef}>
+        <div className={`tl-calendar relative${bar?' tl-calendar-bar':''}`} ref={rootRef}>
             <button
                 type="button"
                 aria-label={'选择时间范围，'+triggerText+'，'+modeLabel(periodMode)}
@@ -178,8 +179,8 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                             <button type="button" onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 2, 1))} className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700" aria-label="往前两个月">
                                 <ChevronLeft className="h-4 w-4" />
                             </button>
-                            <div className="flex-1 text-center text-xs font-semibold text-slate-700">
-                                {months.map(m => `${m.getFullYear()} 年 ${m.getMonth() + 1} 月`).join('  /  ')}
+                            <div className="grid flex-1 grid-cols-2 text-center text-xs font-semibold text-slate-700">
+                                {months.map(m => <span key={`${m.getFullYear()}-${m.getMonth()}`}>{m.getFullYear()} 年 {m.getMonth() + 1} 月</span>)}
                             </div>
                             <button type="button" onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 2, 1))} className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700" aria-label="往后两个月">
                                 <ChevronRight className="h-4 w-4" />
@@ -188,7 +189,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
 
                         <div className="grid grid-cols-2 gap-3">
                             {months.map(month => {
-                                const lead = new Date(month.getFullYear(), month.getMonth(), 1).getDay();
+                                const lead = (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + 6) % 7;
                                 const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
                                 const cells: (Date | null)[] = Array.from({ length: lead }, () => null);
                                 for (let day = 1; day <= daysInMonth; day += 1) {
@@ -197,7 +198,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, end
                                 return (
                                     <div key={`${month.getFullYear()}-${month.getMonth()}`}>
                                         <div className="mb-1 grid grid-cols-7 text-center text-[10px] text-slate-400">
-                                            {['日', '一', '二', '三', '四', '五', '六'].map(label => <span key={label}>{label}</span>)}
+                                            {['一', '二', '三', '四', '五', '六', '日'].map(label => <span key={label}>{label}</span>)}
                                         </div>
                                         <div className="grid grid-cols-7 gap-0.5 text-center">
                                             {cells.map((date, index) => {

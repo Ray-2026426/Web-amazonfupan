@@ -18,6 +18,9 @@ const emptyFilters = {
   parentAsins: [],
   childAsins: [],
   productNames: [],
+  query: '',
+  queryField: 'asin',
+  queryFuzzy: true,
 };
 
 const target = (month, sales) => ({
@@ -265,6 +268,25 @@ test('不同店铺同一子 ASIN 保留各自品牌、站点，不能覆盖原�
   assert.equal(utils.filterInventoryData(rows,{...emptyFilters,brands:['B']}).length,1);
 });
 
+test('欧洲大陆站点库存按德国仓去重，英国仓单独相加',()=>{
+ const row=(shop_name,country,qty)=>({shop_name,country,asin:'X',msku:'M',fnsku:'F',sku:'M',fba_total_qty:qty,fba_sellable_qty:qty,fba_total_cost:qty*10});
+ const merged=utils.collapseEuSharedInventory([
+  row('OG-EU-DE','德国',10),row('OG-EU-FR','法国',10),row('OG-EU-IT','意大利',10),
+  row('OG-EU-UK','英国',4),row('OG-NA-US','美国',7)
+ ]);
+ assert.equal(merged.length,3);
+ assert.equal(merged.reduce((sum,item)=>sum+item.fba_total_qty,0),21);
+ const eu=merged.find(item=>item.shop_name.includes('OG-EU-DE'));
+ assert.ok(eu.shop_name.includes('OG-EU-FR')&&eu.shop_name.includes('OG-EU-IT'));
+ assert.equal(utils.filterInventoryData(merged,{...emptyFilters,countries:['法国']}).some(item=>item.fba_total_qty===10),true);
+ const sales=utils.applyStockSnapshot([
+  {shop_name:'OG-EU-DE',child_asin:'X',fba_sellable_qty:1},
+  {shop_name:'OG-EU-FR',child_asin:'X',fba_sellable_qty:1},
+  {shop_name:'OG-EU-UK',child_asin:'X',fba_sellable_qty:1}
+ ],merged);
+ assert.deepEqual(sales.map(item=>item.fba_sellable_qty),[10,10,4]);
+ assert.ok(sales[0].stockPools?.length&&sales[1].stockPools?.length);
+});
 test('欧洲共享仓不漏站点，跨站合计不重复，多 MSKU 加总，缺快照保留原值',()=>{
  const rows=['DE','FR','US'].map(shop_name=>({shop_name,country:shop_name,child_asin:'X',date:'2026-12-01',fba_sellable_qty:7,brand:'brand'}));
  const stock=utils.assignInventory([{shop_name:'FR,DE',asin:'X',fba_sellable_qty:50},{shop_name:'FR',asin:'X',fba_sellable_qty:5}],rows);

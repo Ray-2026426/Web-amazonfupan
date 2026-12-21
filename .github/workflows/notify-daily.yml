@@ -4,7 +4,7 @@ name: 每日经营日报（飞书）
 # 需要仓库 Secret：FEISHU_WEBHOOK（飞书群机器人 Webhook 地址）
 on:
   schedule:
-    - cron: '30 1 * * *' # 北京时间 09:30，晚于 08:10 的同步
+    - cron: '30 1 * * *' # 北京时间 09:30，晚于 08:00 的同步
   workflow_dispatch:
 
 concurrency:

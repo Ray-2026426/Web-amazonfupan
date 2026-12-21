@@ -1,7 +1,25 @@
 .ws-bar,.ws-bar nav,.ws-bar button,.ws-tools,.ws-dialog header,.ws-list>div,.ws-list label,.ws-choices>label{
   display:flex;align-items:center;gap:8px
 }
-.ws-bar{flex-wrap:wrap;background:var(--tl-card);border:1px solid var(--tl-line);border-radius:var(--tl-radius);padding:8px 12px;font-size:13px;color:var(--tl-body)}
+.ws-bar{flex-wrap:wrap;background:var(--tl-card);border:1px solid var(--tl-line);border-radius:var(--tl-radius);padding:8px 12px;font-size:13px;color:var(--tl-body);gap:8px}
+.ws-main,.ws-query,.ws-drop,.ws-find{display:flex;align-items:center;gap:8px}
+.ws-main{flex-wrap:wrap;width:100%}
+.ws-drop{position:relative}
+.ws-bar .ws-drop>button,.ws-bar .ws-fuzzy,.ws-query .ws-drop>button{border:1px solid var(--tl-line);background:var(--tl-card);min-width:108px;justify-content:space-between}
+.ws-fuzzy{min-width:52px!important;justify-content:center!important}
+.ws-fuzzy[aria-pressed=true]{color:var(--tl-deep);background:var(--tl-hover);border-color:var(--tl-brand)}
+.ws-query{flex:1;min-width:min(360px,100%);border:1px solid var(--tl-line);border-radius:8px;padding:0 8px 0 0;background:var(--tl-card)}
+.ws-query .ws-drop>button{border:0;border-right:1px solid var(--tl-line);border-radius:8px 0 0 8px;min-width:92px}
+.ws-find{flex:1;min-width:0;color:var(--tl-muted)}
+.ws-find input{flex:1;min-width:0;outline:none;background:transparent;color:var(--tl-ink)}
+.ws-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:50;min-width:220px;max-height:320px;overflow:auto;background:var(--tl-card);border:1px solid var(--tl-line);border-radius:12px;box-shadow:var(--tl-pop);padding:8px}
+.ws-search{display:flex;align-items:center;gap:6px;border:1px solid var(--tl-line);border-radius:8px;padding:6px 8px;margin-bottom:6px;color:var(--tl-muted)}
+.ws-search input{flex:1;min-width:0;outline:none;background:transparent;color:var(--tl-ink)}
+.ws-all,.ws-fields button{width:100%;justify-content:flex-start}
+.ws-options label,.ws-fields button[aria-pressed=true]{display:flex;align-items:flex-start;gap:8px;padding:6px 4px}
+.ws-options small{display:block;color:var(--tl-muted);font-size:12px}
+.ws-bar .tl-calendar{min-width:228px}
+.ws-bar .tl-calendar>button{min-height:32px;border-radius:8px;padding:4px 10px}
 .ws-bar nav{flex-wrap:wrap;flex:1;min-width:min(320px,100%);gap:2px}
 .ws-bar nav svg{color:var(--tl-dim);flex-shrink:0}
 .ws-bar button{border-radius:7px;min-height:32px;padding:4px 9px;gap:5px;text-align:left;overflow-wrap:anywhere}

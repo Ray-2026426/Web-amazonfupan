@@ -525,6 +525,7 @@ export const targetMatchesFilters = (t: TargetRow, filters: FilterState): boolea
   if (filters.productNames.length > 0) {
     if (!filters.productNames.includes(t.product_name)) return false;
   }
+  if (!queryMatches({...t, asin: t.child_asin}, filters)) return false;
 
   return true;
 };
@@ -758,7 +759,21 @@ export const hasPeriodCoverage = (rows: DataRow[], start: Date, end: Date, cutof
   return expected > through;
 };
 
-export type ScopedRow = Pick<DataRow,'country'|'shop_name'|'brand'|'manager'|'sub_category'|'parent_asin'|'child_asin'|'product_name'|'date'>;
+export type ScopedRow = Pick<DataRow,'country'|'shop_name'|'brand'|'manager'|'sub_category'|'parent_asin'|'child_asin'|'product_name'|'date'> & {asin?:string;sku?:string;msku?:string};
+export const queryMatches = (row: {child_asin?:string;asin?:string;parent_asin?:string;product_name?:string;sku?:string;msku?:string}, filters: FilterState) => {
+  const needle = (filters.query || '').trim().toLowerCase();
+  if (!needle) return true;
+  const field = filters.queryField || 'asin';
+  const fuzzy = filters.queryFuzzy !== false;
+  const values = field === 'parent' ? [row.parent_asin]
+    : field === 'name' ? [row.product_name]
+    : field === 'sku' ? [row.sku, row.msku]
+    : [row.child_asin, row.asin];
+  return values.some(value => {
+    const text = String(value || '').trim().toLowerCase();
+    return fuzzy ? text.includes(needle) : text === needle;
+  });
+};
 export const filterData = (data: DataRow[], period: { start: Date; end: Date }, filters: FilterState) => filterScopedRows(data,period,filters);
 export const filterScopedRows = <T extends ScopedRow>(data: T[], period: { start: Date; end: Date }, filters: FilterState): T[] => {
   const startDateStr = formatDate(period.start);
@@ -787,6 +802,7 @@ export const filterScopedRows = <T extends ScopedRow>(data: T[], period: { start
     
     if (filters.productNames.includes('__NONE__')) return false;
     if (filters.productNames.length > 0 && !filters.productNames.includes(row.product_name)) return false;
+    if (!queryMatches(row, filters)) return false;
     
     return true;
   });
@@ -813,6 +829,7 @@ export const filterInventoryData = (data: InventoryRow[], filters: FilterState):
         
         if (filters.productNames.includes('__NONE__')) return false;
         if (filters.productNames.length > 0 && !filters.productNames.includes(row.product_name)) return false;
+        if (!queryMatches({...row, child_asin: row.asin}, filters)) return false;
         
         return true;
     });
@@ -1261,6 +1278,7 @@ export const getTargetForSelection = (
         
         if (filters.productNames.includes('__NONE__')) return false;
         if (filters.productNames.length > 0 && !filters.productNames.includes(t.product_name)) return false;
+        if (!queryMatches({...t, asin: t.child_asin}, filters)) return false;
         
         return true;
     });
@@ -1626,6 +1644,74 @@ export function assignInventory(rows:InventoryRow[], sales:DataRow[]) {
 }
 
 export const inventoryShops=(value:string)=>[...new Set((value||'').split(/[,，]/).map(v=>v.trim()).filter(Boolean))];
+
+/** 业绩和目标本身没有 SKU，按库存快照把 SKU/MSKU 补到对应子体上，方便按 SKU 搜索。 */
+export function attachSku<T extends {child_asin?:string;asin?:string;shop_name?:string;sku?:string;msku?:string}>(rows:T[], stock:InventoryRow[]): T[] {
+    const norm=(value?:string)=>(value||'').trim().toUpperCase();
+    const byAsin=new Map<string,{sku:string;msku:string}>();
+    const byShop=new Map<string,{sku:string;msku:string}>();
+    for(const item of stock){
+        const sku=(item.sku||'').trim();
+        const msku=(item.msku||item.sku||'').trim();
+        if(!sku && !msku) continue;
+        const rec={sku:sku||msku,msku:msku||sku};
+        const asin=norm(item.asin);
+        if(asin && !byAsin.has(asin)) byAsin.set(asin,rec);
+        for(const shop of inventoryShops(item.shop_name)){
+            const key=JSON.stringify([norm(shop),asin]);
+            if(asin && !byShop.has(key)) byShop.set(key,rec);
+        }
+    }
+    return rows.map(row=>{
+        if(row.sku || row.msku) return row;
+        const asin=norm(row.child_asin||row.asin);
+        const hit=inventoryShops(row.shop_name||'').map(shop=>byShop.get(JSON.stringify([norm(shop),asin]))).find(Boolean)||byAsin.get(asin);
+        return hit?{...row,sku:hit.sku,msku:hit.msku}:row;
+    });
+}
+
+/** 欧洲大陆站点共用德国仓；英国仓独立。合计时同一仓只能计一次。 */
+const PAN_EU_COUNTRIES=new Set(['德国','法国','意大利','西班牙','荷兰','比利时','瑞典','波兰','爱尔兰','奥地利']);
+const SITE_SUFFIX=/-(US|CA|MX|BR|UK|GB|DE|FR|IT|ES|NL|BE|SE|PL|IE|AT|TR|AU|JP)$/i;
+const SUFFIX_COUNTRY:Record<string,string>={
+    US:'美国',CA:'加拿大',MX:'墨西哥',BR:'巴西',UK:'英国',GB:'英国',DE:'德国',FR:'法国',IT:'意大利',
+    ES:'西班牙',NL:'荷兰',BE:'比利时',SE:'瑞典',PL:'波兰',IE:'爱尔兰',AT:'奥地利',TR:'土耳其',AU:'澳大利亚',JP:'日本'
+};
+const inventoryCountry=(row:Pick<InventoryRow,'country'|'shop_name'>)=>{
+    const named=(row.country||'').split(/[,，]/).map(v=>v.trim()).find(v=>v&&!/^(Unknown|未归属|未分配|-)$/i.test(v));
+    if(named)return named;
+    const suffix=(row.shop_name||'').match(SITE_SUFFIX);
+    return suffix?SUFFIX_COUNTRY[suffix[1].toUpperCase()]||'':'';
+};
+const shopFamily=(shop:string)=>(shop||'').replace(SITE_SUFFIX,'').trim()||shop;
+export const isPanEuWarehouse=(row:Pick<InventoryRow,'country'|'shop_name'>)=>{
+    const countries=(row.country||'').split(/[,，]/).map(v=>v.trim()).filter(Boolean);
+    if(countries.some(c=>PAN_EU_COUNTRIES.has(c)))return true;
+    return PAN_EU_COUNTRIES.has(inventoryCountry(row));
+};
+export function collapseEuSharedInventory(rows:InventoryRow[]){
+    const kept:InventoryRow[]=[];
+    const groups=new Map<string,InventoryRow[]>();
+    for(const row of rows){
+        if(!isPanEuWarehouse(row) || inventoryShops(row.shop_name).length>1){
+            kept.push(row);
+            continue;
+        }
+        const key=JSON.stringify([shopFamily(row.shop_name), (row.asin||'').trim().toUpperCase(),
+            (row.msku||row.sku||'').trim().toUpperCase(), (row.fnsku||'').trim().toUpperCase()]);
+        const list=groups.get(key);
+        if(list)list.push(row); else groups.set(key,[row]);
+    }
+    for(const list of groups.values()){
+        if(list.length===1){kept.push(list[0]);continue}
+        const preferred=[...list].sort((a,b)=>Number(inventoryCountry(b)==='德国')-Number(inventoryCountry(a)==='德国'))[0];
+        const shops=[...new Set(list.flatMap(r=>inventoryShops(r.shop_name)))].sort();
+        const countries=[...new Set(list.map(inventoryCountry).filter(Boolean))];
+        const ordered=countries.includes('德国')?['德国',...countries.filter(c=>c!=='德国').sort()]:[...countries].sort();
+        kept.push({...preferred,shop_name:shops.join(','),country:ordered.join(',')||preferred.country});
+    }
+    return kept;
+}
 
 export function applyStockSnapshot(sales:DataRow[],stock:InventoryRow[]) {
   const key=(shop:string,asin:string)=>JSON.stringify([shop.trim().toUpperCase(),asin.trim().toUpperCase()]);

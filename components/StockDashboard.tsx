@@ -1,7 +1,7 @@
 import React,{useDeferredValue,useMemo,useRef,useState} from 'react';
 import {ChevronRight,Search,X} from 'lucide-react';
 import type {DataRow,InventoryRow} from '../types';
-import {inventoryShops} from '../utils';
+import {inventoryShops,isPanEuWarehouse} from '../utils';
 import {bands,groupCoverage,groupStock,selectStock,stockConditions,type StockCondition,stockDimensions,stockFields,stockHealth,stockMetrics,
     type StockDimension,type StockMetric,type StockStep,type StockUnit} from '../utils/stockDashboard';
 import {Bars,Panel,Ranking,Stacks,num,palette} from './DeskCharts';
@@ -80,6 +80,7 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
     },[rows,sales,inventory.length]);
     const label=stockDimensions[dimension];
     const measure=unit==='cost'?'金额（原币）':'数量（件）';
+    const show=(v:number|null)=>v==null?'—':unit==='cost'?Math.round(v).toLocaleString('zh-CN'):num(v);
     const heading=label+' · '+stockMetrics[metric];
     const ranked=useMemo(()=>groups.filter(g=>g[metric]!=null)
         .sort((a,b)=>b[metric]-a[metric]).slice(0,6),[groups,metric]);
@@ -95,7 +96,8 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
     return <section ref={top} className="cp inv-dashboard" aria-label="库存仪表盘">
         <div className="od-panel cp-stock">
             <header><div><h2>库存仪表盘</h2><small>{date?'库存快照 '+date:'导入库存 · 日期未知'} · {rows.length} 行 · {measure}
-                {summary.shared>0?' · 含共享仓 '+summary.shared+' 行，每行只计一次':''}</small></div>
+                {summary.shared>0?' · 含共享仓 '+summary.shared+' 行，每行只计一次':''}
+                {rows.some(isPanEuWarehouse)?' · 欧洲按英国仓 + 德国仓合计，法意西等小站点不重复加总':''}</small></div>
                 <div className="cp-switch" role="group" aria-label="库存口径">
                     <button aria-pressed={unit==='cost'} onClick={()=>setUnit('cost')}>库存金额</button>
                     <button aria-pressed={unit==='qty'} onClick={()=>setUnit('qty')}>库存数量</button>
@@ -118,7 +120,7 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
             </nav>}
             {!rows.length?<p className="od-note">没有匹配的库存，请调整搜索或清空库存筛选。</p>:<>
                 <div className="inv-facts">{stockFields.map(k=><button key={k} aria-pressed={metric===k}
-                    onClick={()=>rankBy(k)}>{stockMetrics[k]}<b>{num(summary[k])}</b></button>)}</div>
+                    onClick={()=>rankBy(k)}>{stockMetrics[k]}<b>{show(summary[k])}</b></button>)}</div>
                 <small className="cp-caption">{unit==='cost'?'按库存成本统计，缺少分项金额时按单价或该行平均成本估算。':'按快照件数统计。'}
                     {summary.priced<rows.length&&<strong className="cp-behind">总库存缺{unit==='cost'?'成本':'数量'} {rows.length-summary.priced} 行，仅汇总已知值。{summary.total==null&&unit==='cost'?'可切换库存数量。':''}</strong>}
                     库龄有记录 {summary.ageRows} / {rows.length} 行，缺值显示 —。</small>
@@ -127,23 +129,23 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
         {!!rows.length&&<>
             <div className="ds-pair">
                 <Panel title={heading+'排名'} note={measure+' · 前六 · 占当前范围'+stockMetrics[metric]+'的比例'}>
-                    <Bars items={ranked.map(g=>({name:g.name,value:g[metric],caption:num(g[metric])+' · '+pct(summary[metric]>0?g[metric]/summary[metric]:null),
+                    <Bars items={ranked.map(g=>({name:g.name,value:g[metric],caption:show(g[metric])+' · '+pct(summary[metric]>0?g[metric]/summary[metric]:null),
                         select:canFocus?()=>focus(g):undefined}))}/>
                 </Panel>
                 <Panel title={label+'库龄结构'} note={'按'+stockMetrics[metric]+'排名 · '+measure+' · 仅含已知库龄'}>
-                    <Stacks labels={labels} items={ranked.filter(g=>g.ageRows).map(g=>({name:g.name,values:g.ages.map(v=>v??0),
-                        caption:num(g.ages.reduce((s,n)=>s+(n??0),0))}))}/>
+                    <Stacks labels={labels} items={ranked.filter(g=>g.ageRows).map(g=>({name:g.name,values:g.ages.map(v=>v==null?0:unit==='cost'?Math.round(v):v),
+                        caption:show(g.ages.reduce((s,n)=>s+(n??0),0))}))}/>
                 </Panel>
             </div>
             <Ranking<Group> key={JSON.stringify([unit,dimension,metric,path,needle,condition])} label={label} rows={groups}
                 title={label+'库存明细'} note={measure+(canFocus?' · 点击行下钻':'')} searchable={false}
                 onPick={canFocus?focus:undefined} initial={stockFields.indexOf(metric)}
-                columns={[...stockFields.map(k=>[k,stockMetrics[k]] as [StockMetric,string]),['share','总库存占比',pct]]}/>
+                columns={[...stockFields.map(k=>[k,stockMetrics[k],show] as [StockMetric,string,typeof show]),['share','总库存占比',pct]]}/>
             <div className="od-panel inv-foot">
                 <div className="cp-distribution"><h3>库龄合计<small>{measure}</small></h3>
-                    <div className="cp-stack">{summary.ages.map((v,i)=>v>0&&<i key={i} title={labels[i]+' · '+num(v)}
-                        style={{flex:v,background:palette[i]}}/>)}</div>
-                    <div>{labels.map((l,i)=><span key={l}><i style={{background:palette[i]}}/>{l}<b>{num(summary.ages[i])}</b></span>)}</div>
+                    <div className="cp-stack">{summary.ages.map((v,i)=>v>0&&<i key={i} title={labels[i]+' · '+show(v)}
+                        style={{flex:unit==='cost'?Math.round(v):v,background:palette[i]}}/>)}</div>
+                    <div>{labels.map((l,i)=><span key={l}><i style={{background:palette[i]}}/>{l}<b>{show(summary.ages[i])}</b></span>)}</div>
                 </div>
                 <Coverage sales={matched} days={days}/>
             </div>

@@ -510,9 +510,13 @@ test('工作台的分组和筛选使用同一组键，保留多选，返回上�
   const pinned={...filters,countries:['美国']};
   const focused=scope.descend(pinned,'siteParent',['美国','P']);
   assert.equal(focused.before.countries,focused.after.countries);
-  const html=render(scopeUI.WorkbenchScope,{scope:{filters:f,path:steps}});
-  assert.match(html,/筛选.*整体.*品牌 甲.*类目A.*美国.*父体 P.*上一级/);
+  const html=render(scopeUI.WorkbenchScope,{scope:{filters:f,path:steps,replace(){},backTo(){}},rows:[],targets:[],mode:'month',load(){}});
+  assert.match(html,/aria-label="国家".*全部店铺.*更多筛选/);
+  assert.match(html,/返回整体.*美国.*品牌 甲.*类目A.*父体 P.*上一级/);
   assert.doesNotMatch(html,/查看分组|侧边栏/);
+  assert.equal(scope.scopeMatcher({...scope.resetScope({startDate:start,endDate:finish}),query:'甲',queryField:'asin'})(us),false);
+  assert.equal(scope.scopeMatcher({...scope.resetScope({startDate:start,endDate:finish}),query:'x',queryField:'asin',queryFuzzy:true})({...us,child_asin:'AX1'}),true);
+  assert.equal(scope.scopeMatcher({...scope.resetScope({startDate:start,endDate:finish}),query:'SKU-9',queryField:'sku'})({...us,sku:'SKU-9'}),true);
 });
 test('站点父体下钻隔离同 ASIN 不同店铺，显示商品诊断、库存与归属',()=>{
   const filters={...scope.resetScope({startDate:start,endDate:finish}),countries:['美国'],parentAsins:['P']};
@@ -759,7 +763,8 @@ test('库存金额优先取原始分项成本，库龄与数量各自合计，�
   const filters=scope.resetScope({startDate:start,endDate:finish});
   const html=render(desk.default,{view:'manage',targets:[],filters,inventory:rows,data:{...data,stockDate:finish}});
   const panel=html.slice(html.indexOf('aria-label="库存仪表盘"'));
-  assert.match(panel,/aria-pressed="true">库存金额.*库存数量.*品牌.*站点.*二级类目.*父体.*子体.*142.5.*总库存缺成本 1 行.*品牌 · FBA 总库存排名.*品牌库龄结构.*品牌库存明细.*可售天数分布/);
+  assert.match(panel,/aria-pressed="true">库存金额.*库存数量.*品牌.*站点.*二级类目.*父体.*子体.*143.*总库存缺成本 1 行.*品牌 · FBA 总库存排名.*品牌库龄结构.*品牌库存明细.*可售天数分布/);
+  assert.doesNotMatch(panel,/142\.5/);
   assert.doesNotMatch(panel,/目标|达成率|同比|环比|NaN|Infinity/);
 });
 test('库存按各维度重组保持总额，逐级筛选保留无销量子体和共享仓',()=>{

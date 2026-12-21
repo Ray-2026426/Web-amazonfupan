@@ -100,14 +100,21 @@ export const InventoryDecision: React.FC<{
 
             const effectiveDays = dayCount;
             const sellable = list.reduce((sum,row)=>sum+(Number(row.fba_sellable_qty)||0),0);
-            const sales = salesByParent.get(key);
-            const dailySales = sales ? sales.qty / effectiveDays : 0;
-            const monthlyProfit = sales ? sales.profit * (30 / effectiveDays) : 0;
+            const shops = inventoryShops(list[0].shop_name);
+            const parent = list[0].parent_asin || list[0].asin || list[0].msku;
+            const sales = shops.reduce((sum, shop) => {
+                const hit = salesByParent.get(byShop(shop, parent));
+                if (!hit) return sum;
+                return { qty: sum.qty + hit.qty, amount: sum.amount + hit.amount, profit: sum.profit + hit.profit };
+            }, { qty: 0, amount: 0, profit: 0 });
+            const matched = shops.some(shop => salesByParent.has(byShop(shop, parent)));
+            const dailySales = matched ? sales.qty / effectiveDays : 0;
+            const monthlyProfit = matched ? sales.profit * (30 / effectiveDays) : 0;
             const daysOfSupply = dailySales > 0 ? sellable / dailySales : null;
 
             let status: Status;
             if (inventoryShops(list[0].shop_name).length>1) status='pool';
-            else if (!sales) status = 'unmatched';
+            else if (!matched) status = 'unmatched';
             else if (dailySales <= 0) status = qty > 0 ? 'idle' : 'healthy';
             else if (daysOfSupply !== null && daysOfSupply <= 21) status = 'stockout';
             else if (daysOfSupply !== null && daysOfSupply <= 45) status = 'restock';
