@@ -36,6 +36,8 @@ interface DetailAnalysisModalProps {
     performanceDaily?: DataRow[];
     /** 用户上传的 SKU/品名 → 图片 对照表 */
     productImageLookup?: ProductImageLookup | null;
+    /** 业绩详情和流量详情共用筛选时，用来在两张表之间切换 */
+    onTypeChange?: (type: 'PL' | 'Traffic') => void;
     intervalTarget?: AggregatedData;
     intervalActuals?: { current: AggregatedData; last: AggregatedData | null; year: AggregatedData | null };
     elapsedTarget?: AggregatedData | null;
@@ -429,6 +431,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     performanceWeekly = [],
     performanceDaily = [],
     productImageLookup = null,
+    onTypeChange,
     intervalTarget,
     intervalActuals,
     elapsedTarget,
@@ -508,6 +511,51 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     const [subtableBulkExactTokens, setSubtableBulkExactTokens] = useState<string[]>([]);
     const [subtableBulkNotice, setSubtableBulkNotice] = useState<string | null>(null);
     const subtableSearchBarRef = useRef<HTMLDivElement>(null);
+    const detailViews = useRef<{
+        performance?: {
+            selectedDimensions: GroupDimension[];
+            dimFilters: Record<string, string[]>;
+            subtableQuickKey: SubtableQuickFilterKey;
+            subtableQuickText: string;
+            subtableQuickExclude: boolean;
+            subtableBulkExactTokens: string[];
+        };
+        inventory?: {
+            selectedDimensions: GroupDimension[];
+            dimFilters: Record<string, string[]>;
+            subtableQuickKey: SubtableQuickFilterKey;
+            subtableQuickText: string;
+            subtableQuickExclude: boolean;
+            subtableBulkExactTokens: string[];
+        };
+    }>({});
+    const viewKind = type === 'Inventory' ? 'inventory' : 'performance';
+    const prevViewKind = useRef(viewKind);
+    const restoringView = useRef(false);
+    useEffect(() => {
+        if (prevViewKind.current === viewKind) return;
+        const snapshot = {
+            selectedDimensions, dimFilters, subtableQuickKey, subtableQuickText,
+            subtableQuickExclude, subtableBulkExactTokens,
+        };
+        detailViews.current[prevViewKind.current] = snapshot;
+        const next = detailViews.current[viewKind] || {
+            selectedDimensions: ['manager'] as GroupDimension[],
+            dimFilters: {},
+            subtableQuickKey: 'product_name' as SubtableQuickFilterKey,
+            subtableQuickText: '',
+            subtableQuickExclude: false,
+            subtableBulkExactTokens: [] as string[],
+        };
+        restoringView.current = next.subtableQuickKey !== subtableQuickKey;
+        setSelectedDimensions(next.selectedDimensions);
+        setDimFilters(next.dimFilters);
+        setSubtableQuickKey(next.subtableQuickKey);
+        setSubtableQuickText(next.subtableQuickText);
+        setSubtableQuickExclude(next.subtableQuickExclude);
+        setSubtableBulkExactTokens(next.subtableBulkExactTokens);
+        prevViewKind.current = viewKind;
+    }, [viewKind]);
 
     const [trendModalOpen, setTrendModalOpen] = useState(false);
     const [trendDimensions, setTrendDimensions] = useState<Record<string, string>>({});
@@ -578,6 +626,13 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     }, [subtableBulkOpen]);
 
     useEffect(() => {
+        if (restoringView.current) {
+            restoringView.current = false;
+            setSubtableBulkDraft('');
+            setSubtableBulkOpen(false);
+            setSubtableBulkNotice(null);
+            return;
+        }
         setSubtableBulkExactTokens([]);
         setSubtableBulkDraft('');
         setSubtableBulkOpen(false);
@@ -1590,6 +1645,13 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
     );
 
     const [expandedParentAsinKeys, setExpandedParentAsinKeys] = useState<string[]>([]);
+    const prevDetailType = useRef(type);
+    useEffect(() => {
+        if (prevDetailType.current === type) return;
+        setSortConfig(null);
+        setExpandedParentAsinKeys([]);
+        prevDetailType.current = type;
+    }, [type]);
 
     /** 父 +（子ASIN 与/或 品名）折叠表：分桶时忽略「子ASIN+品名」的取值差异，父行两列可显示「共 n…」，子行在对应列下缩进展示 */
     const subtableViewFlat = useMemo(() => {
@@ -2083,6 +2145,18 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                             <h2 className="text-xl font-bold tracking-tight">{titleMap[type]}</h2>
                             <p className="text-xs text-indigo-100">Deep Dive Analysis Module {isDailyMode ? '(Daily)' : isWeeklyMode ? '(Weekly)' : ''}</p>
                         </div>
+                        {type !== 'Inventory' && onTypeChange && (
+                            <div className="ml-2 flex rounded-lg border border-slate-600 bg-slate-700 p-0.5" role="tablist" aria-label="详细数据报表">
+                                <button type="button" role="tab" aria-selected={type === 'PL'} onClick={() => onTypeChange('PL')}
+                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold ${type === 'PL' ? 'bg-white text-slate-800' : 'text-slate-200 hover:bg-slate-600'}`}>
+                                    业绩详情
+                                </button>
+                                <button type="button" role="tab" aria-selected={type === 'Traffic'} onClick={() => onTypeChange('Traffic')}
+                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold ${type === 'Traffic' ? 'bg-white text-slate-800' : 'text-slate-200 hover:bg-slate-600'}`}>
+                                    流量广告
+                                </button>
+                            </div>
+                        )}
                     </div>
                     <div className="flex items-center gap-3">
                         {type !== 'Inventory' && (

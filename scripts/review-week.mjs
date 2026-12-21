@@ -116,7 +116,7 @@ for(let i=0;i<12;i++){
   const before=performance.now();
   const html=renderToStaticMarkup(React.createElement(desk.default,{view:'manage',data,targets,historySource:{weekly},filters:{startDate:start,endDate:end,countries:[],shops:[],brands:[],managers:[],subCategories:[],parentAsins:[],childAsins:[],productNames:[]},actions:[],issues:[],source:'本地'}));
   times.push(Math.round(performance.now()-before));
-  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('库存仪表盘')&&html.includes('达成率')&&html.includes('销售额趋势')&&html.includes('role="slider"')&&html.includes('原表暂算'));
+  assert.ok(!html.includes('NaN')&&!html.includes('Infinity')&&html.includes('库存分析')&&html.includes('达成率')&&html.includes('销售额趋势')&&html.includes('role="slider"')&&html.includes('原表暂算'));
 }
 const by=k=>c.breakdown(data,targets,k,'gross_profit',start,end);
 const amount=g=>g.reduce((v,r)=>v+(r.actual||0),0);

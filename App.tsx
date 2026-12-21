@@ -433,6 +433,7 @@ const App: React.FC = () => {
   // Modal States
   const [detailStock,setDetailStock]=useState<InventoryRow[]>();
   const [detailType, setDetailType] = useState<'PL' | 'Traffic' | 'Inventory'>('PL');
+  const [detailReady, setDetailReady] = useState(false);
   
   const [refundModalOpen, setRefundModalOpen] = useState(false);
   const [refundOverrideFilters, setRefundOverrideFilters] = useState<Partial<FilterState> | null>(null);
@@ -857,6 +858,7 @@ const App: React.FC = () => {
 
   const handleOpenDetailByType = (type: 'PL' | 'Traffic' | 'Inventory') => {
       setDetailType(type);
+      setDetailReady(true);
       setDetailModalOpen(true);
   };
 
@@ -1291,6 +1293,7 @@ const App: React.FC = () => {
                                     onDrillAsin={(asin,child) => {
                                         focusEntity(child?'childAsins':'parentAsins', asin);
                                         setDetailType('PL');
+                                        setDetailReady(true);
                                         setDetailModalOpen(true);
                                     }}
                                 />
@@ -1306,7 +1309,7 @@ const App: React.FC = () => {
                             last={processedData.last}
                             year={processedData.year}
                             target={processedData.target}
-                            onOpenDetail={() => { setDetailType('PL'); setDetailModalOpen(true); }}
+                            onOpenDetail={() => { setDetailType('PL'); setDetailReady(true); setDetailModalOpen(true); }}
                             onOpenCalculator={() => handleOpenCalculator()}
                             onOpenRefundAnalysis={() => handleOpenRefundAnalysis()}
                             onOpenReviewAnalysis={() => setReviewModalOpen(true)}
@@ -1320,7 +1323,7 @@ const App: React.FC = () => {
                             last={processedData.last}
                             year={processedData.year}
                             target={processedData.target}
-                            onOpenDetail={() => { setDetailType('Traffic'); setDetailModalOpen(true); }}
+                            onOpenDetail={() => { setDetailType('Traffic'); setDetailReady(true); setDetailModalOpen(true); }}
                             onOpenKeywordAnalysis={() => setKeywordModalOpen(true)}
                         /></section>
                     )}
@@ -1414,11 +1417,12 @@ const App: React.FC = () => {
             }}
         /></Suspense>}
 
-        {processedData && detailModalOpen && (
-            <Suspense fallback={<div role="status" className="fixed inset-0 z-[140] grid place-items-center bg-slate-950/40 text-white">正在加载详细数据…</div>}><DetailAnalysisModal 
+        {processedData && (detailModalOpen || detailReady) && (
+            <Suspense fallback={detailModalOpen?<div role="status" className="fixed inset-0 z-[140] grid place-items-center bg-slate-950/40 text-white">正在加载详细数据…</div>:null}><DetailAnalysisModal 
                 isOpen={detailModalOpen}
                 onClose={() => {setDetailModalOpen(false);setDetailStock(undefined)}}
                 type={detailType}
+                onTypeChange={next => setDetailType(next)}
                 currentRows={processedData.currentRows}
                 lastRows={processedData.lastRows}
                 yearRows={processedData.yearRows}

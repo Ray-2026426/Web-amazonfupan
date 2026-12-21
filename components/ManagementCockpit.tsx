@@ -1,4 +1,4 @@
-import React, {useDeferredValue, useMemo, useRef, useState} from 'react';
+import React, {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {LayoutDashboard,MousePointerClick,Boxes,Table2,ArrowDown,ArrowUp,ChevronLeft,ChevronRight,Info,Search} from 'lucide-react';
 import type {FilterState,TargetRow,InventoryRow} from '../types';
 import {formatDate,resolveProductImage,type ProductImageLookup} from '../utils';
@@ -177,7 +177,8 @@ function Matrix({metric,groups,lens,plan,pick,data,mode,setMode,canOpen,imageLoo
 }
 
 // 云端换日期时会暂时卸载驾驶台，选择保存在外层工作台。
-const sections=['仪表盘','流量广告'] as const;
+const sections=['仪表盘','流量广告','库存分析','经营报表'] as const;
+const sectionIcons={仪表盘:LayoutDashboard,流量广告:MousePointerClick,库存分析:Boxes,经营报表:Table2};
 export function useCockpitControls(){
     const [metric,setMetric]=useState<Indicator>('sales_amount');
     const [basis,setBasis]=useState<Plan>('pace');
@@ -192,6 +193,13 @@ export default function ManagementCockpit(props:Props){
     const ads=section==='流量广告';
     const wrapper=useRef<HTMLDivElement>(null);
     const childrenMode=atParent(filters);
+    const pages=sections.filter(s=>s!=='经营报表'||props.reports);
+    const shown=useRef(section);
+    useEffect(()=>{
+        if(shown.current===section)return;
+        shown.current=section;
+        wrapper.current?.scrollIntoView({block:'start'});
+    },[section]);
     const pick=(p:ProductGroup)=>{
         if(!childrenMode){
             scope?.drill(p.parts,'siteParent');
@@ -205,18 +213,10 @@ export default function ManagementCockpit(props:Props){
     const viewKey=[scopeKey(filters),from,to,adPage].join('/');
     return <div className="cp ds" ref={wrapper}>
         <nav className="ds-nav" aria-label="经营板块">
-            {sections.map((s,i)=>{
-                const Icon=[LayoutDashboard,MousePointerClick][i];
+            {pages.map(s=>{
+                const Icon=sectionIcons[s];
                 return <button key={s} aria-pressed={section===s} onClick={()=>setSection(s)}><Icon size={16}/>{s}</button>;
             })}
-            <button onClick={()=>{
-                setSection('仪表盘');
-                requestAnimationFrame(()=>wrapper.current?.querySelector('.inv-dashboard')?.scrollIntoView({block:'start'}));
-            }}><Boxes size={16}/>库存分析 ↓</button>
-            {props.reports&&<button onClick={()=>{
-                setSection('仪表盘');
-                requestAnimationFrame(()=>wrapper.current?.querySelector('.tl-report-pair')?.scrollIntoView({block:'start'}));
-            }}><Table2 size={16}/>经营报表 ↓</button>}
         </nav>
         {ads&&<div className="cp-nav">
             <div className="cp-switch" role="group" aria-label={section+'子板块'}>
@@ -226,10 +226,13 @@ export default function ManagementCockpit(props:Props){
         </div>}
         {props.scopeBar}
         {ads?<React.Fragment key={viewKey}><AdDesk page={adPage} rows={data.currentRows} {...{from,to,report,setReport,childrenMode,pick}}/></React.Fragment>:
+            section==='库存分析'?<StockDashboard key={scopeKey(filters)+from+to} initial={childrenMode?'asin':'brand'} inventory={data.stockDate?props.inventory:[]}
+                date={data.stockDate||''} sales={data.currentRows} days={data.dayCount}/>:
+            section==='经营报表'?props.reports:
             <Overview {...props}/>}
     </div>;
 }
-function Overview({data,targets,filters,source,corrected,controls,scope,inventory,products,open,imageLookup,reports}:Props){
+function Overview({data,targets,filters,source,corrected,controls,scope,products,open,imageLookup}:Props){
     const {startDate:start,endDate:finish}=filters;
     const end=data.through?formatDate(data.through):'';
     const {metric,setMetric,basis,setBasis}=controls;
@@ -299,9 +302,6 @@ function Overview({data,targets,filters,source,corrected,controls,scope,inventor
             <Matrix key={lens+scopeKey(filters)+start+finish} {...{metric,groups,lens,plan,data,mode,setMode,imageLookup}} pick={choose}
                 canOpen={g=>lens==='variant'?children.has(g.id):!!g.current.length||g.bases.some(b=>b.length)}/>
         </div>
-        {reports}
         <OperatingInsights data={data} total={group} inspect={page=>{controls.setAdPage(page);controls.setSection('流量广告')}}/>
-        <StockDashboard key={scopeKey(filters)+start+finish} initial={parent?'asin':'brand'} inventory={data.stockDate?inventory:[]}
-            date={data.stockDate||''} sales={data.currentRows} days={data.dayCount}/>
     </div>;
 }

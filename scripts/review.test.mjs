@@ -47,7 +47,9 @@ test('驾驶台卡片同时呈现目标达成、环比和同比，管理页与�
   const cards=manage.split('class="cp-kpi od-panel"').slice(1).map(x=>x.split('</button>')[0]);
   assert.equal(cards.length,5);
   assert.match(cards[2],/毛利额.*12,480.*14,000.*达成率.*89.1%.*差额.*1,520.*1,840.*环比.*12.8%.*同比/);
-  assert.match(manage,/销售额趋势.*分组分析.*二级类目 × 站点.*站点 × 父体.*店铺子体.*品牌销售额排名.*品牌构成.*品牌对比.*流量与转化.*广告效率.*毛利环比拆解.*库存仪表盘/);
+  assert.match(manage,/销售额趋势.*分组分析.*二级类目 × 站点.*站点 × 父体.*店铺子体.*品牌销售额排名.*品牌构成.*品牌对比.*流量与转化.*广告效率.*毛利环比拆解/);
+  assert.match(manage,/库存分析/);
+  assert.doesNotMatch(manage,/库存仪表盘|库存分析 ↓|经营报表 ↓/);
   assert.doesNotMatch(manage,/贡献明细与导出|预警与行动|本期毛利减少前五|预警规则与数据口径|查看分组|cx-queues/);
   const details=render(board.default,{data,targets,products:[],start,finish});
   assert.match(details,/展开证据/);
@@ -528,7 +530,8 @@ test('站点父体下钻隔离同 ASIN 不同店铺，显示商品诊断、库�
   assert.equal(groups.length,2);
   assert.deepEqual(groups.map(g=>g.id),[w.productKey(a),w.productKey(b)]);
   const html=render(desk.default,{view:'manage',data:d,targets:[],actions:[],filters,inventory:[]});
-  assert.match(html,/父体分析 · P.*甲.*2 个店铺子体.*店铺子体对比.*点击子体查看商品诊断.*库存仪表盘/);
+  assert.match(html,/父体分析 · P.*甲.*2 个店铺子体.*店铺子体对比.*点击子体查看商品诊断/);
+  assert.doesNotMatch(html,/库存仪表盘/);
   assert.doesNotMatch(html,/NaN|Infinity|贡献明细与导出|预警与行动/);
 });
 test('库存按店铺商品取末次可售，去重共享仓，真零、无销量、无记录和缺天独立',()=>{
@@ -557,10 +560,10 @@ test('库存仪表盘按期末快照分开在途、入库和库龄，历史无�
   const filters={...scope.resetScope({startDate:start,endDate:finish}),countries:['美国'],parentAsins:['P']};
   const a=row(10,'A','P',{fba_sellable_qty:7});
   assert.equal(stock.inventoryScope([...inventory,{...inventory[0],shop_name:'乙',country:'英国'}],[a],filters).length,1);
-  const props={view:'manage',targets:[],filters,actions:[],inventory};
-  const historical=render(desk.default,{...props,data:make([a],[])});
+  const props={targets:[],filters,inventory,products:[],controls:{section:'库存分析',adPage:'流量漏斗'}};
+  const historical=render(management.default,{...props,data:make([a],[])});
   assert.match(historical,/业绩表末次记录/);assert.doesNotMatch(historical,/实际在途|库龄结构/);
-  const current=render(desk.default,{...props,data:{...make([a],[]),stockDate:finish}});
+  const current=render(management.default,{...props,data:{...make([a],[]),stockDate:finish}});
   assert.match(current,/库存快照 2026-12-31.*实际在途.*入库中.*超 180 天.*库龄结构/);
 });
 test('云端历史库存按指定日期锁定第一页及后续页，拒绝日期漂移',async t=>{
@@ -753,8 +756,12 @@ test('首页两个原表与广告、父体证据位同屏，已移除功能无�
     assert.equal(pl.props.current,data.current);assert.equal(ad.props.current,data.current);
     pl.props.onOpenDetail();ad.props.onOpenDetail();assert.deepEqual(opened,['PL','Traffic']);
     const html=render(desk.default,{view:'manage',data,targets,filters:{startDate:start,endDate:finish},reports,source:'本地'});
-    assert.match(html,/经营结构 · P&amp;L 核心业绩.*详细数据.*流量与广告效率.*详细数据/);
-    assert.equal((html.match(/>详细数据<|>\s+详细数据\s*</g)||[]).length,2);
+    assert.match(html,/经营报表/);
+    assert.doesNotMatch(html,/经营结构 · P&amp;L 核心业绩/);
+    const reportPage=render(management.default,{data,targets,filters:{startDate:start,endDate:finish},reports,inventory:[],products:[],
+      controls:{section:'经营报表',adPage:'流量漏斗'}});
+    assert.match(reportPage,/经营结构 · P&amp;L 核心业绩.*详细数据.*流量与广告效率.*详细数据/);
+    assert.equal((reportPage.match(/>详细数据<|>\s+详细数据\s*</g)||[]).length,2);
     const bar=render(nav.WorkspaceNav,{desktop:true,active:'manage'});
     assert.doesNotMatch(bar+html,/运营团队|团队分工|行动复盘|新建行动|AI 顾问/);
     assert.match(bar,/商品诊断/);
@@ -779,7 +786,8 @@ test('库存金额优先取原始分项成本，库龄与数量各自合计，�
   const zero=u.cloudInventoryToRows([{fulfillable:0,total_cost:0,total_onhand:0}]);
   assert.equal(stock.stockSnapshot(zero,'cost').total,0);
   const filters=scope.resetScope({startDate:start,endDate:finish});
-  const html=render(desk.default,{view:'manage',targets:[],filters,inventory:rows,data:{...data,stockDate:finish}});
+  const html=render(management.default,{targets:[],filters,inventory:rows,data:{...data,stockDate:finish},products:[],
+    controls:{section:'库存分析',adPage:'流量漏斗'}});
   const panel=html.slice(html.indexOf('aria-label="库存仪表盘"'));
   assert.match(panel,/aria-pressed="true">库存金额.*库存数量.*品牌.*站点.*二级类目.*父体.*子体.*143.*总库存缺成本 1 行.*品牌 · FBA 总库存排名.*品牌库龄结构.*品牌库存明细.*可售天数分布/);
   assert.doesNotMatch(panel,/142\.5/);
@@ -823,6 +831,17 @@ test('本地库存表按中文表头读取站点、二级类目和分项金额�
     if(original)globalThis.FileReader=original;
     else delete globalThis.FileReader;
   }
+});
+test('业绩详情和流量详情共用筛选，关闭后仍保留条件',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const app=await readFile(new URL('../App.tsx',import.meta.url),'utf8');
+  const modal=await readFile(new URL('../components/DetailAnalysisModal.tsx',import.meta.url),'utf8');
+  assert.match(app,/detailReady/);
+  assert.match(app,/detailModalOpen \|\| detailReady/);
+  assert.match(app,/onTypeChange=\{next => setDetailType\(next\)\}/);
+  assert.match(modal,/viewKind = type === 'Inventory' \? 'inventory' : 'performance'/);
+  assert.match(modal,/aria-label="详细数据报表"/);
+  assert.match(modal,/维度拆解/);
 });
 test('缺快照保留分组可售量，同店子体跨日仅取末次归属与库存',()=>{
   const a=row(1,'A','P',{brand:'旧',fba_sellable_qty:100});
