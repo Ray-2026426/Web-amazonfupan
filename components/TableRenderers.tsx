@@ -46,15 +46,13 @@ const ComparisonLine = ({
     //  - 仅 percent 类型才会涉及除以基期，absolute_val / absolute_percent 仍按差值显示
     const isRelative = type === 'percent';
     if (isRelative && baseline === 0) {
-        const tone = current > 0
-            ? 'text-emerald-600 bg-emerald-500/10 border-emerald-200'
-            : 'text-slate-400 bg-slate-100 border-slate-200';
+        const tone = current > 0 ? 'up' : 'flat';
         const label2 = current > 0 ? 'New' : '—';
         return (
-            <div className="mt-1.5 flex items-center justify-end gap-1.5 whitespace-nowrap text-[10px] font-mono text-slate-400">
-                <span className="uppercase tracking-[0.2em] opacity-70">{label}</span>
+            <div className="tl-report-compare">
+                <span>{label}</span>
                 <span>{formatter(baseline)}</span>
-                <span className={`inline-flex items-center rounded-full border px-1.5 py-0.5 font-semibold ${tone}`}>{label2}</span>
+                <b className="tl-report-delta" data-tone={tone}>{label2}</b>
             </div>
         );
     }
@@ -65,20 +63,15 @@ const ComparisonLine = ({
 
     const isPositive = pct > 0;
     const isZero = pct === 0;
-    
-    const tone = isPositive
-        ? 'text-emerald-600 bg-emerald-500/10 border-emerald-200'
-        : isZero
-            ? 'text-slate-400 bg-slate-100 border-slate-200'
-            : 'text-rose-600 bg-rose-500/10 border-rose-200';
+    const tone = isPositive ? 'up' : isZero ? 'flat' : 'down';
     const sign = isPositive ? '+' : '';
     const pctStr = type === 'absolute_val' ? formatter(pct) : (pct * 100).toFixed(2) + '%';
 
     return (
-        <div className="mt-1.5 flex items-center justify-end gap-1.5 whitespace-nowrap text-[10px] font-mono text-slate-400">
-            <span className="uppercase tracking-[0.2em] opacity-70">{label}</span>
+        <div className="tl-report-compare">
+            <span>{label}</span>
             <span>{formatter(baseline)}</span>
-            <span className={`inline-flex items-center rounded-full border px-1.5 py-0.5 font-semibold ${tone}`}>{sign}{pctStr}</span>
+            <b className="tl-report-delta" data-tone={tone}>{sign}{pctStr}</b>
         </div>
     );
 };
@@ -113,8 +106,8 @@ const TransposedTable = ({
     return (
         <div className="tl-original-table">
             <div className="tl-table-heading">
-                <h3 className="text-sm font-bold tracking-[0.08em]">{title}</h3>
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <h3>{title}</h3>
+                <div className="tl-table-actions">
                     <button type="button" onClick={() => setShowColumns(v => !v)} className="tl-table-columns">显示列</button>
                     {customAction}
                     {onOpenDetail && (
@@ -128,23 +121,23 @@ const TransposedTable = ({
                     )}
                 </div>
             </div>
-            {showColumns && <div className="flex flex-wrap gap-2 border-b border-slate-200 bg-slate-50 p-3 text-xs">{columns.map((col, index) => <label key={index} className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1"><input type="checkbox" checked={!hiddenColumns.has(index)} disabled={!hiddenColumns.has(index) && visibleColumns.length === 1} onChange={() => setHiddenColumns(prev => { const next = new Set(prev); if (next.has(index)) next.delete(index); else next.add(index); return next; })} />{columnName(col.header, `指标 ${index + 1}`)}</label>)}</div>}
-            <div className="overflow-x-auto custom-scroll">
-                <table className="min-w-max text-sm text-left">
+            {showColumns && <div className="tl-report-cols">{columns.map((col, index) => <label key={index}><input type="checkbox" checked={!hiddenColumns.has(index)} disabled={!hiddenColumns.has(index) && visibleColumns.length === 1} onChange={() => setHiddenColumns(prev => { const next = new Set(prev); if (next.has(index)) next.delete(index); else next.add(index); return next; })} />{columnName(col.header, `指标 ${index + 1}`)}</label>)}</div>}
+            <div className="tl-report-scroll">
+                <table>
                     <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50/80">
+                        <tr>
                             {visibleColumns.map(({col, index}, displayIndex) => (
-                                <th key={index} className={`min-w-[168px] border-r border-slate-100 px-4 py-3.5 text-right text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500 last:border-0 ${displayIndex === 0 ? 'sticky left-0 z-10 bg-slate-50' : ''}`}>
+                                <th key={index} className={displayIndex === 0 ? 'is-pin' : undefined}>
                                     {col.header}
                                 </th>
                             ))}
                         </tr>
                     </thead>
                     <tbody>
-                        <tr className="bg-white">
+                        <tr>
                             {visibleColumns.map(({col, index}, displayIndex) => (
-                                <td key={index} className={`border-r border-slate-100 px-4 py-4 text-right align-top last:border-0 even:bg-slate-50/35 ${displayIndex === 0 ? 'sticky left-0 z-10 bg-white' : ''}`}>
-                                    <div className="text-lg font-bold text-slate-900 font-mono tracking-tight">
+                                <td key={index} className={displayIndex === 0 ? 'is-pin' : undefined}>
+                                    <div className="tl-report-value">
                                         {typeof col.current === 'number' ? col.formatter(col.current) : col.current}
                                     </div>
                                     {typeof col.current === 'number' && col.last && (
@@ -210,12 +203,12 @@ export const PLTable: React.FC<TableProps> = ({ current, last, year, onOpenDetai
         },
         { 
             header: (
-                <div className="flex items-center justify-end gap-1">
+                <div className="tl-report-head">
                     毛利率
                     {onOpenCalculator && (
                         <button 
                             onClick={onOpenCalculator} 
-                            className="rounded-xl p-1.5 text-sky-600 transition-colors hover:bg-sky-100"
+                            className="tl-report-icon"
                             title="利润模型试算"
                         >
                             <Calculator className="w-3.5 h-3.5" />
@@ -244,12 +237,12 @@ export const PLTable: React.FC<TableProps> = ({ current, last, year, onOpenDetai
         },
         { 
             header: (
-                <div className="flex items-center justify-end gap-1 group/header">
+                <div className="tl-report-head">
                     平均评分
                     {onOpenReviewAnalysis && (
                         <button 
                             onClick={(e) => { e.stopPropagation(); onOpenReviewAnalysis(); }}
-                            className="rounded-xl p-1.5 text-sky-600 transition-colors hover:bg-sky-100"
+                            className="tl-report-icon"
                             title="深入分析评论舆情"
                         >
                             <MessageSquare className="w-3.5 h-3.5" />
@@ -295,12 +288,12 @@ export const PLTable: React.FC<TableProps> = ({ current, last, year, onOpenDetai
         },
         {
             header: (
-                <div className="flex items-center justify-end gap-1">
+                <div className="tl-report-head">
                     退款占比
                     {onOpenRefundAnalysis && (
                         <button 
                             onClick={(e) => { e.stopPropagation(); onOpenRefundAnalysis(); }}
-                            className="rounded-xl p-1.5 text-sky-600 transition-colors hover:bg-sky-100"
+                            className="tl-report-icon"
                             title="深入分析退款原因"
                         >
                             <FileSearch className="w-3.5 h-3.5" />
@@ -440,9 +433,9 @@ export const TrafficTable: React.FC<TableProps> = ({ current, last, year, onOpen
                     <button
                         type="button"
                         onClick={onOpenKeywordAnalysis}
-                        className="inline-flex items-center gap-1.5 rounded-2xl border border-violet-300/30 bg-violet-500/15 px-3 py-2 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-500/25"
+                        className="tl-table-columns"
                     >
-                        <Target className="h-3 w-3" />
+                        <Target className="h-3.5 w-3.5" />
                         关键词分析
                     </button>
                 ) : null

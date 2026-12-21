@@ -28,6 +28,4 @@
 .tl-deviations i{position:relative;display:block;height:14px;background:linear-gradient(90deg,transparent 49.7%,var(--border) 49.7% 50.3%,transparent 50.3%)}
 .tl-deviations i i{position:absolute;height:9px;top:2px;border-radius:3px}
 .tl-report-pair{display:grid;gap:var(--tl-gap);grid-template-columns:minmax(0,1fr);scroll-margin-top:10px}
-.tl-report-pair th,.tl-report-pair td{min-width:132px;letter-spacing:normal;padding:12px}
-.tl-report-pair td>div:first-child{font-family:var(--tl-font);font-size:16px}
 @container (max-width:840px){.pa-grid{grid-template-columns:minmax(0,1fr)}.pa-stats{font-size:12px}.pa-controls input{width:160px}}
