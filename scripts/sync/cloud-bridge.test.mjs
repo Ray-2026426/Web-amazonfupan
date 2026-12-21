@@ -4,7 +4,7 @@ import {orderIdentity,fetchByShop} from './sales-checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_FIELD_PATHS, extractProductLinks, hasMeaningfulCost, mergeOrderProfit, resolveField, toCostOnlyRow, toDataRow, validateSnapshot } from './mapper.mjs';
-import { authorized, isValidDate, rowsForRange, splitRange } from '../../serverless/supabase.js';
+import { authorized, isValidDate, rangeParts, rowsForRange, splitRange } from '../../serverless/supabase.js';
 import adminHandler from '../../api/admin.js';
 import exportHandler from '../../api/export.js';
 import targetsHandler from '../../api/targets.js';
@@ -282,6 +282,21 @@ test('long ranges keep partial months at daily grain', () => {
     { granularity: 'day', from: '2026-03-01', to: '2026-03-20' },
   ]);
   assert.equal(isValidDate('2026-02-30'), false);
+});
+
+test('recent months and weeks stay on daily rows until traffic catches up', () => {
+  assert.deepEqual(rangeParts('2026-12-01', '2026-12-31', '2026-12-21'), [
+    { granularity: 'day', from: '2026-12-01', to: '2026-12-31' },
+  ]);
+  assert.deepEqual(rangeParts('2026-11-01', '2026-11-30', '2026-12-21'), [
+    { granularity: 'month', from: '2026-11-01', to: '2026-11-30' },
+  ]);
+  assert.deepEqual(rangeParts('2026-12-13', '2026-12-19', '2026-12-21'), [
+    { granularity: 'day', from: '2026-12-13', to: '2026-12-19' },
+  ]);
+  assert.deepEqual(splitRange('2026-10-15', '2026-12-31', '2026-12-21').at(-1), {
+    granularity: 'day', from: '2026-12-01', to: '2026-12-31',
+  });
 });
 
 test('historical partial reads keep daily bounds and credentials server-side', async () => {

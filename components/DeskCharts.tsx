@@ -76,12 +76,12 @@ export function Stacks({labels,items}:{labels:string[];items:{name:string;values
         })}</div>;
 }
 
-export function Scatter<T extends Item>({rows,x,y,xLabel,yLabel,percent,onPick}:{
-    rows:T[];x:(r:T)=>number|null;y:(r:T)=>number|null;xLabel:string;yLabel:string;percent?:boolean;onPick?:(r:NoInfer<T>)=>void
+export function Scatter<T extends Item>({rows,x,y,xLabel,yLabel,percent,onPick,empty}:{
+    rows:T[];x:(r:T)=>number|null;y:(r:T)=>number|null;xLabel:string;yLabel:string;percent?:boolean;onPick?:(r:NoInfer<T>)=>void;empty?:string
 }){
     const [hover,set]=useState<string>();
     const dots=rows.map(r=>({r,a:x(r),b:y(r)})).filter(p=>p.a>0&&p.b!=null&&p.b>=0);
-    if(!dots.length)return <Empty/>;
+    if(!dots.length)return <Empty text={empty}/>;
     const X=Math.max(...dots.map(d=>d.a)),Y=Math.max(...dots.map(d=>d.b))||1;
     const active=dots.find(d=>d.r.id===hover);
     const show=(d:typeof active)=>d.r.name+' · '+xLabel+' '+num(d.a)+' · '+yLabel+' '+(percent?pct:num)(d.b);

@@ -221,8 +221,12 @@ const nextMonth = (date) => {
 };
 const monthEnd = (date) => new Date(Date.parse(`${nextMonth(date)}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
 
+const shiftDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+/** 领星访问量通常晚 1～2 天。最近几天仍可能缺流量，这时不能改读月/周汇总，否则整段都会被标成待补。 */
+export const trafficUnsettled = (to, today = new Date().toISOString().slice(0, 10)) => to >= shiftDays(today, -4);
+
 /** At most two partial months use daily rows; whole months use the database's month view. */
-export function splitRange(from, to) {
+export function splitRange(from, to, today) {
   const parts = [];
   let cursor = from;
   if (!from.endsWith('-01')) {
@@ -233,20 +237,31 @@ export function splitRange(from, to) {
   if (cursor > to) return parts;
   const lastMonthStart = `${to.slice(0, 7)}-01`;
   const monthlyEnd = to === monthEnd(to) ? to : new Date(Date.parse(`${lastMonthStart}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
-  if (cursor <= monthlyEnd) parts.push({ granularity: 'month', from: cursor, to: monthlyEnd });
+  while (cursor <= monthlyEnd) {
+    const chunkEnd = monthEnd(cursor) < monthlyEnd ? monthEnd(cursor) : monthlyEnd;
+    if (trafficUnsettled(chunkEnd, today)) {
+      parts.push({ granularity: 'day', from: cursor, to: chunkEnd });
+    } else {
+      const last = parts.at(-1);
+      if (last?.granularity === 'month') last.to = chunkEnd;
+      else parts.push({ granularity: 'month', from: cursor, to: chunkEnd });
+    }
+    cursor = nextMonth(cursor);
+  }
   if (to !== monthEnd(to) && lastMonthStart >= cursor) parts.push({ granularity: 'day', from: lastMonthStart, to });
   return parts;
 }
 
-function rangeParts(from, to) {
+export function rangeParts(from, to, today) {
   const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
-  if (days === 7 && new Date(from + 'T00:00:00Z').getUTCDay() === 0) {
+  const unsettled = trafficUnsettled(to, today);
+  if (!unsettled && days === 7 && new Date(from + 'T00:00:00Z').getUTCDay() === 0) {
     return [{ granularity: 'week', from, to }];
   }
-  if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthEnd(to)) {
+  if (!unsettled && from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthEnd(to)) {
     return [{ granularity: 'month', from, to }];
   }
-  return days <= 45 ? [{ granularity: 'day', from, to }] : splitRange(from, to);
+  return days <= 45 ? [{ granularity: 'day', from, to }] : splitRange(from, to, today);
 }
 
 async function readPart({ granularity, from, to }, limit, options) {

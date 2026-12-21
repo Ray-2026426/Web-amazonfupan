@@ -27,6 +27,18 @@ if (Array.isArray(coverage)) {
     for (const row of coverage) console.log(`${row.date}  行数 ${row.rows}  销售额 ${Number(row.sales_amount).toFixed(2)}  毛利 ${Number(row.gross_profit).toFixed(2)}`);
 } else console.log(coverage.error);
 
+console.log('\n=== 最近 10 天访问与订单 ===');
+if (Array.isArray(coverage)) {
+    for (const row of coverage) {
+        const daily = await get(`fact_daily?select=sessions,order_quantity,sales_quantity&date=eq.${row.date}&limit=3000`);
+        if (!Array.isArray(daily)) { console.log(`${row.date}  ${daily.error}`); continue; }
+        const sessions = daily.reduce((sum, item) => sum + Number(item.sessions || 0), 0);
+        const orders = daily.reduce((sum, item) => sum + Number(item.order_quantity || 0), 0);
+        const soldNoTraffic = daily.filter((item) => Number(item.sales_quantity) > 0 && !Number(item.sessions)).length;
+        console.log(`${row.date}  访问 ${sessions}  订单 ${orders}  有销量但访问为0：${soldNoTraffic} 行`);
+    }
+}
+
 const checks = await get('daily_checks?select=date,diff_ratio,checked_at&order=date.desc&limit=10');
 console.log('\n=== 最近 10 天对账（daily_checks）===');
 if (Array.isArray(checks)) {

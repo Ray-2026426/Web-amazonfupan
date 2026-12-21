@@ -25,6 +25,8 @@ export function PerformanceCharts({data,groups,lens,metric,plan,pick}:Props){
     const peak=Math.max(.0001,...differences.map(r=>Math.abs(r.value)));
     const traffic=axis==='流量';
     const cloud=points.filter(g=>traffic?g.visits>0&&g.cvr!=null:g.spend>0&&g.output!=null);
+    const pendingTraffic=traffic&&!cloud.length&&data.currentRows.some(r=>
+        r.sessions_status==='pending'||r.sessions_status==='missing'||(r.sales_quantity>0&&!r.sessions));
     const daily=mode!=='目标'&&data.comparison[index]?.daily&&!isRatio(metric);
     const channels=useMemo(()=>channelMix(data.currentRows),[data.currentRows]);
     const mix=useMemo(()=>groups.map(g=>({
@@ -46,7 +48,8 @@ export function PerformanceCharts({data,groups,lens,metric,plan,pick}:Props){
             <Panel title={traffic?'访问与订单转化':'广告花费与产出'} note={name+' · 有效 '+cloud.length+' / '+points.length}
                 tool={<div className="cp-switch">{(['流量','投放'] as const).map(k=><button key={k} aria-pressed={axis===k} onClick={()=>setAxis(k)}>{k}</button>)}</div>}>
                 <Scatter<(typeof points)[number]> rows={cloud} x={r=>traffic?r.visits:r.spend} y={r=>traffic?r.cvr:r.output}
-                    xLabel={traffic?'访问量':'广告费 $'} yLabel={traffic?'订单 CVR':'广告销售额 $'} percent={traffic} onPick={r=>pick(r.id)}/>
+                    xLabel={traffic?'访问量':'广告费 $'} yLabel={traffic?'订单 CVR':'广告销售额 $'} percent={traffic} onPick={r=>pick(r.id)}
+                    empty={pendingTraffic?'访问量尚未返回，领星流量通常晚 1～2 天':'暂无可用记录'}/>
             </Panel>
         </div>
         <div className="ds-pair">

@@ -54,7 +54,8 @@ test('驾驶台卡片同时呈现目标达成、环比和同比，管理页与�
   assert.match(details,/展开变体/);
   assert.doesNotMatch(manage,/NaN|Infinity|距计划|较上周/);
   const operate=render(desk.default,{view:'operate',data,targets,filters:{startDate:start,endDate:finish},actions:[],issues:[],source:'本地'});
-  assert.match(operate,/父体异常.*过程异常.*结果异常.*查看子体/);
+  assert.match(operate,/过程异常.*结果异常.*查看子体/);
+  assert.doesNotMatch(operate,/子体明细|贡献明细/);
   for(const html of [manage,operate])assert.doesNotMatch(html,/人效总览|运营团队|行动复盘|建立跟进|查看行动|AI 顾问/);
   assert.match(manage,/访问与订单转化.*广告渠道表现.*品牌投放结构/);
   assert.doesNotMatch(operate,/class="cx-summary-row"/);
@@ -722,6 +723,23 @@ test('毛利仍在增长也能独立触发曝光、点击、CTR、ACOS 恶化，
     assert.deepEqual(selected,[item.key,'广告']);
     controls.filter(x=>x.props.className==='od-link').at(-1).props.onClick();
     assert.equal(selected[0],grouped[0].children.at(-1).key);
+    const {judgeParent}=await load('utils/parentDiagnosis.ts');
+    const prevKids=[row(400,'A','P',{sales_amount:800,sales_quantity:40}),row(200,'B','P',{sales_amount:400,sales_quantity:20}),row(180,'C','P',{sales_amount:360,sales_quantity:18})];
+    const one=judgeParent(s.queue(w.productList([
+      row(40,'A','P',{sales_amount:500,sales_quantity:25}),
+      row(190,'B','P',{sales_amount:390,sales_quantity:19}),
+      row(175,'C','P',{sales_amount:350,sales_quantity:17}),
+    ],prevKids),31,finish));
+    assert.ok(one.signals.some(x=>x.title==='父体毛利下降'));
+    assert.ok(one.signals.some(x=>x.title==='单子体拖累'));
+    assert.equal(one.lead.row.child_asin,'A');
+    const many=judgeParent(s.queue(w.productList([
+      row(250,'A','P',{sales_amount:700,sales_quantity:35}),
+      row(80,'B','P',{sales_amount:300,sales_quantity:15}),
+      row(70,'C','P',{sales_amount:280,sales_quantity:14}),
+    ],prevKids),31,finish));
+    assert.ok(many.signals.some(x=>x.title==='多子体同步下滑'));
+    assert.ok(!many.signals.some(x=>x.title==='单子体拖累'));
   });
 });
 test('首页两个原表与广告、父体证据位同屏，已移除功能无入口',async()=>{

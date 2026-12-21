@@ -182,13 +182,20 @@ export async function fetchCloudRows(
     for (const row of rows) seen.set(`${row.date}|${row.id}`, row);
   };
 
+  // 未结月界面会选到月末。若仍按整月去取月汇总，最近几天缺访问量时整月都会被标成待补。
+  const dates=await freshness;
+  const latest=dates?.latest_date || '';
+  const currentEnd=formatDate(periods.current.end);
+  const currentRange=latest && currentEnd>latest && latest>=formatDate(periods.current.start)
+    ? { start: periods.current.start, end: new Date(`${latest}T00:00:00`) }
+    : periods.current;
+
   // 先只要当前期：这是表格/下钻的主数据，等到它就能出图
-  const current = await load(periods.current);
+  const current = await load(currentRange);
   push(current.rows);
   if (onPartial && !signal?.aborted) onPartial([...seen.values()]);
 
   // 对比区间并行补上
-  const dates=await freshness;
   const through=getPeriodProgress(periods.current.start,periods.current.end,dates?.latest_date).through;
   const comparison=async (base:typeof periods.last)=>{
     const aligned=alignedRange(periods.current,base,through);

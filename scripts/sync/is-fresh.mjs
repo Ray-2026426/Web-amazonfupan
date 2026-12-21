@@ -24,8 +24,22 @@ try {
     const rows = await response.json();
     const latest = Array.isArray(rows) && rows[0] ? rows[0].date : null;
     if (latest && latest >= yesterday) {
-        console.log('fresh');
-        console.log(`最新数据 ${latest} 已覆盖到昨天 ${yesterday}`);
+        const from = new Date(`${latest}T00:00:00Z`);
+        from.setUTCDate(from.getUTCDate() - 2);
+        const pendingFrom = from.toISOString().slice(0, 10);
+        const pending = await fetch(
+            `${BASE}/rest/v1/fact_daily?select=date&date=gte.${pendingFrom}&date=lte.${latest}&sales_quantity=gt.0&sessions=eq.0&limit=1`,
+            { headers },
+        );
+        if (!pending.ok) throw new Error(`HTTP ${pending.status}`);
+        const pendingRows = await pending.json();
+        if (Array.isArray(pendingRows) && pendingRows.length) {
+            console.log('stale');
+            console.log(`最新数据 ${latest} 已有销量，但 ${pendingRows[0].date} 起仍有访问量为 0，需要回补流量`);
+        } else {
+            console.log('fresh');
+            console.log(`最新数据 ${latest} 已覆盖到昨天 ${yesterday}`);
+        }
     } else {
         console.log('stale');
         console.log(`最新数据 ${latest || '无'}，目标 ${yesterday}`);

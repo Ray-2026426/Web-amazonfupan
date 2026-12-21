@@ -1,23 +1,21 @@
 import {toQuery} from './viewUrl';
 import {atParent} from '../utils/workbenchScope';
-import {productFacts} from '../utils/productFacts';
 import {afterPaint} from '../utils/timings';
-import { matches, queue, ratio, topics, type Diagnosis, type Signal } from '../utils/signals';
-import React, { useDeferredValue, useMemo, useState } from 'react';
-import { Copy, Check, Upload, Download, Search, Package, ChevronRight, X, SlidersHorizontal } from 'lucide-react';
-import type { DataRow, FilterState, TargetRow } from '../types';
-import { resolveProductImage, amazonImageUrl, type ProductImageLookup, formatDate } from '../utils';
+import { queue, ratio, type Diagnosis, type Signal } from '../utils/signals';
+import React, { useMemo, useState } from 'react';
+import { Copy, Check, X } from 'lucide-react';
+import type { FilterState, TargetRow } from '../types';
+import { type ProductImageLookup, formatDate } from '../utils';
 import { productList, trafficReady } from '../utils/workbench';
 import './operating-desk.css';
 import {ParentAlerts} from './ParentAlerts';
 import ManagementCockpit,{useCockpitControls} from './ManagementCockpit';
-import ContributionBoard from './ContributionBoard';
-import {breakdown,type Contribution,type AnalysisData} from '../utils/contribution';
+import {breakdown,type AnalysisData} from '../utils/contribution';
 import type {InventoryRow, RefundRow, ReviewRow, SearchTermRow} from '../types';
 import './contribution.css';
 import ProductEvidence,{type EvidenceProps} from './ProductEvidence';
 import {periodJournal,readJournal} from '../utils/evidence';
-import {amount,AnalysisDownload} from './ContributionBoard';
+import {amount} from './ContributionBoard';
 
 function CopyAsin({asin}:{asin:string}) {
     const [state,setState]=useState<'done'|'manual'>();
@@ -36,16 +34,6 @@ function CopyAsin({asin}:{asin:string}) {
     }}>{state==='done'?<Check size={14}/>:<Copy size={14}/>}</button>;
 }
 
-function ProductPhoto({row,lookup}:{row:DataRow;lookup?:ProductImageLookup}){
-    const primary=resolveProductImage(lookup,{asin:row.child_asin,productName:row.product_name});
-    const backup=amazonImageUrl(row.child_asin);
-    const [failed,setFailed]=useState<string[]>([]);
-    const src=[primary,backup].find(url=>url && !failed.includes(url));
-    return <span className="od-photo">{src?
-        <img key={src} src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(old=>[...old,src])}/>:
-        <Package size={22} aria-label="暂无商品图"/>}</span>;
-}
-
 type DeskProps = {
     historySource?:import('./CockpitTrend').HistorySource;
     firstScreen?:React.RefObject<boolean>;
@@ -60,29 +48,20 @@ type DeskProps = {
     importTraffic:(file:File|null)=>Promise<string>;
     hasTraffic:boolean;
 };
-const summarize=(list:Diagnosis[])=>Object.fromEntries(['全部','预警','优先处理','盈利中预警',...topics].map(k=>[k,list.filter(p=>matches(p,k)).length]));
 const pct=(x:number|null)=>x==null?'—':(x*100).toFixed(1)+'%';
-const tone=(x:number|null)=>x==null?'':x<0?'od-bad':x>0?'od-good':'';
 const num=(x:number)=>x.toLocaleString('zh-CN');
-const decimal=(value:number|null)=>value==null?'—':value.toLocaleString('zh-CN',{maximumFractionDigits:2});
-const movement=(value?:number)=>value==null?'':value===0?' 持平':(value>0?' ↑':' ↓')+num(Math.abs(value));
 const cash=(v:number|null)=>amount(v);
 const score=(p:Diagnosis)=>p.stars?p.stars.toFixed(1)+' ★':'—';
 const visits=(p:Diagnosis)=>trafficReady(p.now)?num(p.now.sessions):p.now.sessions?num(p.now.sessions)+' *':'待核';
 const daysLeft=(p:Diagnosis)=>p.row.stockPools?.length?'多站共享':p.cover==null?'—':p.cover.toFixed(1)+' 天';
-const snapshot=(p:Diagnosis)=>!p.now.rows?'本期缺记录，未推算零销量':['转化样本 '+p.eligibility,'毛利 '+cash(p.now.profit),'广告 '+cash(p.now.spend),'ACOS '+pct(p.acos),'评分 '+score(p),'Sessions '+visits(p),'订单 CVR '+pct(p.cvr),'可售 '+daysLeft(p)].join(' · ');
 const label=(s:Signal)=>s.level===1?'优先':s.level===2?'关注':s.topic;
-const signalFor=(p:Diagnosis,filter:string)=>p.signals.find(s=>s.topic===filter||s.title===filter)||p.signals[0];
 const rules=<details className="od-note"><summary>预警规则与数据口径</summary>
-    <p>同站点、同店铺、同子 ASIN 计一次，可同时命中多个主题。优先级相同时按亏损、毛利降额、广告费及销售额的 10% 中最大值排序。金额为美元。</p>
-    <p>规则版本 2026.12 · 新品和清仓按手工确认的预算与毛利底线复核，暂停通用 ACOS、TACOS 和亏损线，清仓停用补货提醒。组合预警按项目规则单独判断。</p>
-    <p>商品初筛参考值可按品类复核。花费 ≥ $15、点击 ≥ 15 且广告订单和广告销售均为零，或花费 ≥ $20 且 ACOS ≥ 45%，或花费 ≥ $30 且 TACOS ≥ 25%。广告归因可能延迟。</p>
-    <p>评分低于 4.2 或下降至少 0.1 星，至少 10 条评论，或有评论且销量 ≥ 10。评论数取业绩表最新快照，评分缺失时取领星期末快照，变体可能共享评论。</p>
-    <p>访问、订单转化和广告转化降幅 ≥ 30%，CPC 涨幅 ≥ 30%。比较最近两段连续等长日明细，每段 3 至 7 天，低样本且有完整明细时延至 14 天。访问基期至少 100，订单转化两段各 ≥ 60 次访问、基期 ≥ 5 单且下降 ≥ 2 个百分点。订单减少至少 20 单且 CVR 下降至少 1.5 个百分点时另列待查。* 表示流量待核，停算订单 CVR。</p>
-    <p>广告曝光或点击减少 30%（前段至少 2,000 次曝光或 50 次点击），点击率相对下降 25% 且减少 0.1 个百分点（两段各 2,000 次曝光、前段 20 次点击），ACOS 上升 10 个百分点且相对上升 25%（两段各花费 $20、各有 $50 广告销售）。优先连续日窗，缺日窗时仅比较完整等长期间。</p>
-    <p>同类目期内排名数字增幅 ≥ 30%，大类至少退 500 名、小类至少退 10 名，销量 ≥ 5 或访问 ≥ 100。↑ 表示名次上升。可售不足 14 天且销量 ≥ 5，按区间日均销量估算，不含在途。</p>
-    <p>销售额或销量减少至少 30%，前期销售额 ≥ $200 或前期销量 ≥ 20 件，按对应字段分别判断。毛利增长仍预警指同一子体本期盈利且增利，同时存在过程异常。</p>
-    <p>退款金额 ≥ $30 且占销售额 ≥ 12%，亏损 ≥ $20 或可比期毛利减少 ≥ $50。退款可能来自早前订单。过程变化取领星日明细，区间结果取业绩表。两者提取时间不同，归因回补可能带来差异。</p>
+    <p>先按站点、父 ASIN 汇总全部子体，再判断父体整体结果。金额为美元。同站点、同店铺、同子 ASIN 计一次。</p>
+    <p>父体亏损：合计毛利 ≤ −$20。父体毛利下降：较上期减少 ≥ $50。若某一个子体贡献了降幅的 60% 以上，记为单子体拖累；否则若过半在售子体同步下滑，记为多子体同步下滑。</p>
+    <p>父体销售额或销量较上期减少 ≥ 30%，且前期销售额 ≥ $200 或销量 ≥ 20 件。父体访问减少 ≥ 30%（基期至少 100）。父体订单 CVR 相对下降 ≥ 30% 且至少降 2 个百分点（两期各 ≥ 60 次访问、基期 ≥ 5 单）。</p>
+    <p>父体 ACOS ≥ 45% 且广告花费 ≥ $30。广告花费增加 ≥ 30% 且父体毛利下降。主力子体可售不足 14 天且占父体销售 ≥ 30%。</p>
+    <p>父体毛利增长但仍有子体过程异常，或至少 2 个子体同时出现流量、广告、库存、评分或退款问题，也会列入关注。</p>
+    <p>子体仍沿用原过程规则：花费 ≥ $15、点击 ≥ 15 且广告订单和广告销售均为零，或花费 ≥ $20 且 ACOS ≥ 45%，或花费 ≥ $30 且 TACOS ≥ 25%。访问、订单转化降幅 ≥ 30%。可售不足 14 天且销量 ≥ 5。退款金额 ≥ $30 且占销售额 ≥ 12%。</p>
 </details>;
 
 function Detail({p,period,close,drill,context}:{context:Omit<EvidenceProps,'p'>;
@@ -129,50 +108,11 @@ function Detail({p,period,close,drill,context}:{context:Omit<EvidenceProps,'p'>;
 
 function showDialog(el:HTMLDialogElement|null){if(el&&!el.open)el.showModal()}
 
-const saveList=(list:Diagnosis[],period:string,version:string,metrics:Map<string,Contribution>,data:AnalysisData)=>{
-    const descriptors=data.comparison.flatMap(c=>[(c.daily?'日均':'')+c.label+'毛利变化 '+formatDate(c.period.start)+' 至 '+formatDate(c.period.end),c.label+'变化率']);
-    const head=['期间','来源与口径','生成时间','转化样本','上期毛利','序时应达','序时达成','序时差额',...descriptors,'站点','店铺','负责人','父ASIN','ASIN','品名','预警','销售额','毛利额','广告费','广告销售','广告订单','曝光','点击','CTR','CPC','ACOS','TACOS','广告CVR','Sessions','流量状态','订单量','订单CVR','浏览量','评分','评论快照','大类','大类排名','小类','小类排名','大类排名日期','小类排名日期','排名来源','可售天数','退款金额占比','证据','建议','验收'];
-    const generated=new Date().toISOString();
-    const rows=list.map(p=>{
-        const {row:r,now:n,rank,signals}=p;
-        const g=metrics.get(p.key);
-        return [period,version,generated,p.eligibility,p.prev.rows?p.prev.profit:null,g?.plan,g?.rate,g?.gap,g?.prior?.delta,g?.prior?.rate,g?.annualChange?.delta,g?.annualChange?.rate,r.country,r.shop_name,r.manager,r.parent_asin,r.child_asin,r.product_name,signals.map(s=>s.title).join(' / '),n.rows?n.revenue:null,g?.actual,n.rows?n.spend:null,
-            ...[n.adSales,n.adOrders,n.impressions,n.clicks].map(v=>p.ads?v:null),pct(p.ctr),p.cpc,pct(p.acos),pct(p.tacos),pct(p.adCvr),
-            n.samples?n.sessions:null,p.conflict?'销量不符，原表':trafficReady(n)?'可用':'待核',n.noOrders||!n.samples?null:n.orders,pct(p.cvr),n.noViews||!n.samples?null:n.views,
-            p.stars,r.review_count||null,rank?.bsr_category,rank?.bsr_rank,rank?.sub_rank_category,rank?.sub_rank,rank?.rank_date,rank?.sub_rank_date||rank?.rank_date,
-            rank?(rank.traffic_source?'领星 MCP':'业绩源'):'',p.cover,pct(p.refund),...(['evidence','next','check'] as const).map(k=>signals.map(s=>s.title+' · '+s[k]).join(' / '))];
-    });
-
-    const csv=[head,...rows].map(row=>row.map(v=>typeof v==='number'?v:'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replace(/"/g,'""')+'"').join(',')).join('\r\n');
-    const a=document.createElement('a'); a.download='TELOS-商品诊断.csv';
-    a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-};
-
-type PersonalView={name:string;scope:Partial<FilterState>;query:string;risk:string;section:string;order:string};
-const viewsKey='telos-product-views-v1';
-function loadViews():PersonalView[]{
-    try{
-        const items=JSON.parse(localStorage.getItem(viewsKey)||'[]');
-        if(Array.isArray(items))return items.filter(v=>v&&v.scope&&typeof v.name==='string'&&typeof v.query==='string');
-    }catch{}
-    return [];
-}
-export default function OperatingDesk({historySource,firstScreen,source,restoreScope,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,reports,scopeBar,scope,drill,importTraffic,hasTraffic}:DeskProps) {
+export default function OperatingDesk({historySource,firstScreen,source,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,reports,scopeBar,scope,drill}:DeskProps) {
     const version=source+' · USD · '+(corrected?'毛利加回国际运费':'领星原始毛利');
     const reportVersion=version+(data?.basis?' · 按当前归属':' · 按当时归属');
     const cockpitControls=useCockpitControls();
-    const [panel,setPanel]=useState<'父体异常'|'贡献明细'|'子体明细'>('父体异常');
-    const grouped=panel==='贡献明细';
-    const [saved,setSaved]=useState(loadViews);
-    const [naming,setNaming]=useState(false);
     const [revision,invalidate]=React.useReducer(v=>v+1,0);
-    const [query,setQuery]=useState('');
-    const needle=useDeferredValue(query.trim().toLowerCase());
-    const [risk,setRisk]=useState('全部');
-    const [order,setOrder]=useState('优先处理');
-    const [page,setPage]=useState(0);
-    const [section,setSection]=useState('经营结果');
-    const [error,setError]=useState('');
     const [detailId,setDetailId]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(window.location.hash.slice(1)).get('item')||'');
     const [initialTab,setInitialTab]=useState('毛利');
     const openedAt = React.useRef<number|null>(null);
@@ -190,12 +130,8 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
         setDetailId(p?.key||'');
         if(!p&&location.hash.startsWith('#item=')&&location.protocol!=='file:')history.replaceState(history.state,'',location.pathname+location.search);
     };
-    React.useEffect(()=>{setPage(0)},[filters.startDate,filters.endDate]);
     const end=data?.through?formatDate(data.through):filters.endDate;
     const period=filters.startDate+' 至 '+end;
-    const facts=useMemo(()=>['供给与库存','体验质量'].includes(section)
-        ?productFacts({inventory,refunds,reviews},filters.startDate,end,data?.stockDate):null,
-        [section,inventory,refunds,reviews,filters.startDate,end,data?.stockDate]);
     const needProducts=view!=='manage'||!!detailId||atParent(filters)||scope?.lens==='variant';
     const all=useMemo(()=>{
         if(!data||!needProducts)return [];
@@ -207,57 +143,13 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
         return queue(productList(data.currentRows,data.comparable),data.dayCount,end,
           store?key=>periodJournal(readJournal(key),filters.startDate,end,version):undefined,span);
     },[data,end,revision,version,filters.startDate,needProducts]);
-    const metrics=useMemo(()=>new Map(data&&(view==='operate'&&!grouped||detailId)?
+    const metrics=useMemo(()=>new Map(data&&(view==='operate'||detailId)?
         breakdown(data,targets,'child_asin','gross_profit',filters.startDate,end).map(g=>[g.id,g]):[]),
-        [data,targets,filters.startDate,end,view,grouped,!!detailId]);
-    const saveViews=(items:PersonalView[])=>{
-        try{localStorage.setItem(viewsKey,JSON.stringify(items));setSaved(items);setError('');setNaming(false)}
-        catch{setError('个人视图未保存，请检查本机存储空间')}
-    };
+        [data,targets,filters.startDate,end,view,!!detailId]);
     const detail=detailId?all.find(p=>p.key===detailId):null;
-    const coverage=useMemo(()=>({
-        conflicts:all.filter(p=>p.conflict).length,ranked:all.filter(p=>p.rank?.bsr_rank&&p.rank?.sub_rank).length,
-        ready:all.filter(p=>trafficReady(p.now)).length,matched:all.filter(p=>p.row.traffic_source).length,
-        rated:all.filter(p=>p.stars).length,
-        adPending:all.filter(p=>p.trend && !(p.trend.a.ads&&p.trend.b.ads)).length,
-    }),[all]);
-    const search=useMemo(()=>needle?all.filter(p=>p.search.includes(needle)):all,[all,needle]);
-    const portfolio=useMemo(()=>summarize(all),[all]);
-    const counts=useMemo(()=>all===search?portfolio:summarize(search),[all,search,portfolio]);
-    const options=useMemo(()=>Array.from(new Set(['全部','预警','优先处理','盈利中预警',...topics,...(risk?[risk]:[]),'亏损','全部无广告订单花费','毛利下降','流量待核','销量不符','低样本','可比较','单件亏损','库存紧张且放量','新品','成长','成熟','清仓','已标注','缺连续日明细','缺排名','已有排名','缺评分',...all.flatMap(p=>p.signals.map(s=>s.title))])),[all,risk]);
-    const products=useMemo(()=>{
-        const list=search.filter(p=>matches(p,risk));
-        if(order==='优先处理' && risk!=='全部')list.sort((a,b)=>(signalFor(a,risk)?.level??4)-(signalFor(b,risk)?.level??4));
-        if(order==='毛利减少') list.sort((a,b)=>(a.delta??Infinity)-(b.delta??Infinity));
-        if(order==='毛利增加') list.sort((a,b)=>(b.delta??-Infinity)-(a.delta??-Infinity));
-        if(order==='销售额') list.sort((a,b)=>b.now.revenue-a.now.revenue);
-        if(order==='毛利最低') list.sort((a,b)=>a.now.profit-b.now.profit);
-        if(order==='广告花费') list.sort((a,b)=>b.now.spend-a.now.spend);
-        if(order==='ACOS') list.sort((a,b)=>(b.acos??-1)-(a.acos??-1));
-        if(order==='评分最低') list.sort((a,b)=>(a.stars??9)-(b.stars??9));
-        if(order==='可售天数') list.sort((a,b)=>(a.cover??Infinity)-(b.cover??Infinity));
-        if(order==='Sessions') list.sort((a,b)=>(trafficReady(b.now)?b.now.sessions:-1)-(trafficReady(a.now)?a.now.sessions:-1));
-        return list;
-    },[search,risk,order]);
     if(!data) return <>{scopeBar}</>;
 
-    const {conflicts,ranked}=coverage;
     const compareLabels=data.comparison.map(c=>(c.daily?'日均':'')+c.label);
-    const columns=['商品 / 负责人','待查项',
-                ...(section==='广告表现'?['广告费','广告销售','ACOS','TACOS','曝光 / 点击','CTR','CPC','广告单 / CVR']:
-                   section==='流量与排名'?['Sessions / PV','订单 / CVR','大类排名','小类排名','较前段访问','每单件数','成交均价']:
-                   section==='供给与库存'?['可售量','区间可售天数','7 日销 / 覆盖','28 日销 / 覆盖','已发在途','接收中','超 180 天成本']:
-                   section==='体验质量'?['评分 / 变化','评论快照','退款金额 / 占比','退货件数','主要退货原因','低星 / 样本']:
-                   ['销售额 / 销量','毛利额 / 毛利率','应达 / 达成','序时差额',...compareLabels,'广告费 / ACOS','评分','Sessions / CVR','可售天数']),'诊断'];
-    const pageSize=25;
-    const pages=Math.ceil(products.length/pageSize);
-    const index=Math.max(0,Math.min(page,pages-1));
-    const visible=products.slice(index*pageSize,(index+1)*pageSize);
-    const filter=(k:string,table=false)=>{
-        setRisk(k);setPage(0);
-        setSection((k==='广告'||k==='全部无广告订单花费')?'广告表现':['流量','转化','排名'].includes(k)?'流量与排名':k==='库存'?'供给与库存':['评分','退款'].includes(k)?'体验质量':'经营结果');
-    };
-    const boardProps={data,targets,products:all,open:setDetail,version:reportVersion};
     return <div className="od">
         {data.basis&&<div className="od-alert" role="status">
             <b>按当前归属</b><span>对比期调整 {data.basis.changed} 个店铺商品 · {data.basis.ambiguous} 个归属不全或有冲突 · {data.basis.unmatched} 个缺本期映射。无法确认的字段保留原值。</span></div>}
@@ -266,106 +158,11 @@ export default function OperatingDesk({historySource,firstScreen,source,restoreS
             <ManagementCockpit data={data} targets={targets} controls={cockpitControls} scopeBar={scopeBar} scope={scope} inventory={inventory}
                 products={all} open={setDetail} imageLookup={imageLookup} filters={filters} corrected={corrected} source={historySource} reports={reports}/>
         </>:<>
-            <div className="od-between"><div className="od-controls od-dims">
-                {(['父体异常','子体明细','贡献明细'] as const).map(k=><button key={k} aria-pressed={panel===k} onClick={()=>setPanel(k)}>{k}</button>)}
-            </div><small>{version} · {period}</small></div>
+            <div className="od-between"><small>{version} · {period}</small></div>
             {scopeBar}
-            {panel==='父体异常'?<>
-              <ParentAlerts items={all} imageLookup={imageLookup} open={setDetail} />
-              {rules}
-            </>:grouped?<ContributionBoard {...boardProps} start={filters.startDate} finish={filters.endDate}/>:<section className="od-panel od-operations">
-            <header><div><h2>店铺商品 <span className="od-total">{num(all.length)}</span></h2><small>{period}　·　流量可用 {coverage.ready}　双排名 {ranked}　评分 {coverage.rated}　领星匹配 {coverage.matched}</small>
-                {section==='体验质量'&&<small>按站点和 ASIN 匹配，可能跨店。低星为去重样本中的 1–3 星，缺样本留空。</small>}
-                {section==='供给与库存' && <small>{data.stockDate?'库存快照 '+data.stockDate+' · 匹配 '+all.filter(p=>p.row.stockFromInventory).length+' / '+all.length+'，其余沿用业绩表':'库存取业绩表期末值'}</small>}</div>
-                <div className="od-controls"><label className="od-file"><Upload size={14}/> 导入领星补数<input type="file" accept=".json" onChange={async e=>{
-                    const file=e.target.files?.[0]; e.target.value='';if(!file)return;
-                    try{setError(await importTraffic(file));}
-                    catch(err){setError('补数失败，已保留原记录。'+String(err));}
-                }}/></label>
-                {hasTraffic && <button onClick={async()=>{try{setError(await importTraffic(null));}catch(err){setError(String(err))}}}>恢复原表</button>}
-                <AnalysisDownload data={data} targets={targets} start={filters.startDate} end={end} version={reportVersion}
-                    sources={{inventory,reviews,refunds}} scope={[section,risk,needle,order].filter(Boolean).join(' · ')} field="gross_profit" by="parent_asin" selection={products}/>
-                <button className="od-primary" title="导出当前结果 CSV" onClick={()=>saveList(products,period,reportVersion,metrics,data)} disabled={!products.length}><Download size={14}/> CSV 明细</button></div></header>
-            {(conflicts>0 || (coverage.adPending>0 && section==='广告表现')) && <div className="od-caution od-quality">
-                {conflicts>0 && <button onClick={()=>{filter('销量不符');setQuery('')}}>{conflicts} 项销量与领星不符，保留原表 · 查看 →</button>}
-                {coverage.adPending>0 && section==='广告表现' && <span>{coverage.adPending} 个商品日广告字段不完整，已暂停相关趋势判断</span>}
-            </div>}
-            {error&&<p className="od-note" role="status">{error}</p>}
-            <div className="od-controls od-filters">
-                <label className="od-search"><Search size={15}/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="ASIN、品名、负责人、店铺" aria-label="搜索商品"/></label>
-                <label className="od-field"><SlidersHorizontal size={14}/>更多筛选<select aria-label="筛选问题" value={risk} onChange={e=>filter(e.target.value)}>{options.map(k=><option key={k}>{k}</option>)}</select></label>
-                <label className="od-field">排序<select aria-label="商品排序" value={order} onChange={e=>{setOrder(e.target.value);setPage(0)}}>{['优先处理','毛利减少','毛利增加','销售额','毛利最低','广告花费','ACOS','Sessions','评分最低','可售天数'].map(k=><option key={k}>{k}</option>)}</select></label>
-                {!!saved.length&&<select aria-label="应用个人视图" value="" onChange={e=>{
-                    const v=saved.find(x=>x.name===e.target.value);if(!v)return;
-                    setQuery(v.query);setRisk(v.risk);setOrder(v.order);setSection(v.section==='口碑与库存'?'供给与库存':v.section==='预警清单'?'经营结果':v.section);setPage(0);restoreScope(v.scope)
-                }}><option value="">个人视图</option>{saved.map(v=><option key={v.name}>{v.name}</option>)}</select>}
-                <button aria-expanded={naming} onClick={()=>setNaming(!naming)}>保存视图</button>
-                <small aria-live="polite">{products.length} 项</small>
-                {(query||risk!=='全部'||order!=='优先处理')&&<button onClick={()=>{setQuery('');filter('全部');setOrder('优先处理')}}>重置</button>}
-            </div>
-            {naming&&<form className="od-controls od-filters" onSubmit={e=>{
-                e.preventDefault();
-                const name=String(new FormData(e.currentTarget).get('title')).trim();
-                if(!name||saved.some(v=>v.name===name)){setError('请填写未使用的视图名称');return}
-                const scope=Object.fromEntries(Object.entries(filters).filter(([,v])=>Array.isArray(v)));
-                saveViews([...saved,{name,scope,query,risk,section,order}]);
-            }}><label>名称 <input required maxLength={40} name="title"/></label>
-            <button className="od-primary">存到本机</button><small>保留筛选、排序与列组，日期随当前区间</small>
-            {saved.map(v=><button key={v.name} type="button" onClick={()=>saveViews(saved.filter(x=>x!==v))}>删除「{v.name}」</button>)}</form>}
-            <div className="od-controls od-topics" aria-label="商品问题快捷筛选">{Object.entries(counts).map(([k,v])=><button key={k} aria-pressed={k===risk} onClick={()=>filter(k)}>{k} <strong>{v}</strong></button>)}</div>
-            <div className="od-controls od-switch"><div className="od-controls od-views">{['经营结果','广告表现','流量与排名','供给与库存','体验质量'].map(k=><button key={k} aria-pressed={k===section} onClick={()=>{setSection(k);setPage(0)}}>{k}</button>)}</div>
-            {pages>1&&<div className="od-pager"><button disabled={!index} onClick={()=>setPage(index-1)}>上一页</button>{index+1} / {pages}<button disabled={index+1>=pages} onClick={()=>setPage(index+1)}>下一页</button></div>}</div>
-            {<div className="od-scroll od-products" key={[section,index,risk,order,needle,period].join('|')}><table><thead><tr>{columns.map(v=><th key={v}>{v}</th>)}</tr></thead>
-            <tbody>{visible.map(p=>{
-                const {row:r,now:n,rank,trend}=p;
-                const s=signalFor(p,risk);
-                const g=metrics.get(p.key);
-                const f=facts?.(p);
-                const jump=(tab:string,value:React.ReactNode)=><button className="cx-jump" title={'查看'+tab+'证据'} onClick={()=>setDetail(p,tab)}>{value}</button>;
-                return <tr key={p.key}>
-                <td><div className="cx-photo"><ProductPhoto row={r} lookup={imageLookup}/><div><button className="od-link" title={r.product_name} onClick={()=>setDetail(p)}>{r.child_asin} · {r.country}</button><CopyAsin asin={r.child_asin}/>
-                    <small title={r.product_name}>{r.product_name || r.parent_asin}</small><small>{r.manager} · {r.shop_name}</small></div></div></td>
-                <td><button className="od-link" onClick={()=>setDetail(p)}>{s?<span className={'od-tag level'+s.level}>{s.title}{p.signals.length>1?' +'+(p.signals.length-1):''}</span>:'查看详情'}</button>
-                    <small title={s?.evidence}>{s?.evidence}</small></td>
-                {!n.rows?<td colSpan={columns.length-3} data-label="业绩">本期缺记录 · 上期毛利 {p.hasPriorProfit?cash(p.prev.profit):'—'}</td>:section==='广告表现'?<>
-                    <td data-label={columns[2]}>{jump('广告',cash(n.spend))}</td><td data-label={columns[3]}>{p.ads?cash(n.adSales):'—'}</td><td data-label={columns[4]}>{jump('广告',pct(p.acos))}</td><td data-label={columns[5]}>{jump('广告',pct(p.tacos))}</td>
-                    <td data-label={columns[6]}>{p.ads?num(n.impressions)+' / '+num(n.clicks):'待核'}</td><td data-label={columns[7]}>{pct(p.ctr)}</td><td data-label={columns[8]}>{cash(p.cpc)}</td><td data-label={columns[9]}>{p.ads?n.adOrders:'—'}<small>{pct(p.adCvr)}</small></td>
-                </>:section==='流量与排名'?<>
-                    <td data-label={columns[2]}>{jump('流量',visits(p))}<small>{!n.noViews&&n.samples?'PV '+num(n.views):'—'}</small></td><td data-label={columns[3]}>{n.noOrders||!n.samples?'—':num(n.orders)}<small>{pct(p.cvr)}</small></td>
-                    <td data-label={columns[4]}>{rank?.bsr_rank?'#'+num(rank.bsr_rank)+movement(rank.rank_change):'—'}<small title={rank?.bsr_category}>{rank?.bsr_category}</small><small>{rank?.bsr_rank&&rank.rank_date}</small></td>
-                    <td data-label={columns[5]}>{rank?.sub_rank?'#'+num(rank.sub_rank)+movement(rank.sub_rank_change):'—'}<small title={rank?.sub_rank_category}>{rank?.sub_rank_category}</small><small>{rank?.sub_rank && (rank.sub_rank_date||rank.rank_date)}</small></td>
-                    <td data-label={columns[6]}>{trend?.a.visits&&trend.b.visits?num(trend.a.sessions)+' → '+num(trend.b.sessions):'—'}<small title={trend?.label}>{trend?.label}</small></td>
-                    <td data-label={columns[7]}>{jump('流量',n.noOrders||!n.samples?'—':decimal(ratio(n.units,n.orders)))}</td>
-                    <td data-label={columns[8]}>{jump('流量',cash(ratio(n.revenue,n.units)))}</td>
-                </>:section==='供给与库存'?<>
-                    <td data-label={columns[2]}>{jump('库存',decimal(f.qty))}<small>{f.pooled?'多站共享':f.qty==null?'':r.stockFromInventory?'库存快照':'业绩表'}</small></td>
-                    <td data-label={columns[3]}>{jump('库存',daysLeft(p))}</td>
-                    {[[f.weekly,f.cover7],[f.monthly,f.cover28]].map(([rate,cover],i)=>
-                        <td key={i} data-label={columns[4+i]}>{jump('库存',decimal(rate))}
-                            <small>{rate==null?'日记录不足':cover==null?'—':decimal(cover)+' 天'}</small></td>)}
-                    <td data-label={columns[6]}>{jump('库存',decimal(f.shipped))}</td>
-                    <td data-label={columns[7]}>{jump('库存',decimal(f.receiving))}</td>
-                    <td data-label={columns[8]}>{jump('库存',cash(f.aged))}</td>
-                </>:section==='体验质量'?<>
-                    <td data-label={columns[2]}>{jump('体验',score(p))}<small>{p.change==null?'—':(p.change>0?'+':'')+p.change+' 星'}</small></td>
-                    <td data-label={columns[3]}>{jump('体验',r.review_count?num(r.review_count):'—')}</td>
-                    <td data-label={columns[4]}>{jump('体验',cash(n.refunds))}<small>{pct(p.refund)}</small></td>
-                    <td data-label={columns[5]}>{jump('体验',decimal(f.units))}</td>
-                    <td data-label={columns[6]} title={f.reason}>{jump('体验',f.reason||'—')}</td>
-                    <td data-label={columns[7]}>{jump('体验',f.rated?f.low+' / '+f.rated:'—')}</td>
-                </>:<>
-                    <td data-label={columns[2]}>{jump('流量',amount(n.revenue))}<small>{num(n.units)} 件</small></td><td data-label={columns[3]} className={tone(n.profit)}>{jump('毛利',amount(g?.actual))}<small>{pct(ratio(n.profit,n.revenue))} · 单件 {amount(ratio(n.profit,n.units))}</small></td>
-                    <td data-label={columns[4]}>{amount(g?.plan)}<small>{pct(g?.rate)}</small></td>
-                    <td data-label={columns[5]} className={tone(g?.gap)}>{amount(g?.gap,'gross_profit',true)}</td>
-                    {[g?.prior,g?.annualChange].map((v,i)=><td key={i} data-label={columns[6+i]} className={tone(v?.delta)}>{amount(v?.delta,'gross_profit',true)}<small>{pct(v?.rate)}</small></td>)}
-                    <td data-label={columns[8]}>{jump('广告',cash(n.spend))}<small>{pct(p.acos)}</small></td><td data-label={columns[9]}>{jump('体验',score(p))}</td><td data-label={columns[10]}>{jump('流量',visits(p))}<small>{pct(p.cvr)}</small></td><td data-label={columns[11]}>{jump('库存',daysLeft(p))}</td>
-                </>}
-                <td><button className="od-link" onClick={()=>setDetail(p)}>查看 →</button></td>
-                </tr>
-            })}</tbody></table></div>}
-            {!products.length && <p className="od-empty">没有匹配商品，请调整搜索或筛选条件。</p>}
+            <ParentAlerts items={all} imageLookup={imageLookup} open={setDetail} />
             {rules}
-        </section>}</>}
+        </>}
         {detail && <Detail context={{initialTab,viewQuery:data.mode?toQuery(data.mode,filters,!!data.basis):undefined,metric:metrics.get(detail.key),compareLabels,onSave:invalidate,source,corrected,inventory,reviews,terms,refunds,start:filters.startDate,end,version,stockDate:data.stockDate}} p={detail} period={period} close={()=>setDetail(null)} drill={drill}/>}
 
     </div>;

@@ -58,6 +58,7 @@ import {atParent,scopeMatcher,resetScope,retainDates,scopeKey,hasScope} from './
 const StockDashboard = lazyWithRetry(() => import('./components/StockDashboard'));
 import {inventoryScope} from './utils/stockDashboard';
 import { CLOUD_API_URL, CLOUD_ENABLED, clearCloudToken, fetchCloudFreshness, fetchCloudInventory, fetchCloudRows, fetchCloudTargets, getCloudToken, saveCloudToken } from './cloudData';
+import { ImageHoverPreview } from './components/ImageHoverPreview';
 
 const DEFAULT_DATA_START = '2025-01-01';
 /** 稳定的空数组：避免每次渲染都造新引用，导致下游 useMemo 全部失效重算 */
@@ -1056,6 +1057,7 @@ const App: React.FC = () => {
   };
   return (
     <div className="tl-shell">
+      <ImageHoverPreview/>
       <WorkspaceNav reportsOnly={reportsOnly} active={homeView} select={selectWorkspace} toggle={toggleSidebar} open={sidebarOpen}
           collapsed={sidebarCollapsed} desktop={isDesktop}/>
       <div className="tl-body" inert={!isDesktop && sidebarOpen}>
