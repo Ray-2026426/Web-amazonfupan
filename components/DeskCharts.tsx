@@ -1,6 +1,8 @@
 import React,{useMemo,useState} from 'react';
 import {ChevronLeft,ChevronRight,Search} from 'lucide-react';
 import type {ProductGroup} from '../utils/deskAnalysis';
+import {normImageKey,resolveProductImage,type ProductImageLookup} from '../utils';
+import {ProductImageThumb} from './ProductImageThumb';
 import {format,pct} from './CockpitTrend';
 
 export const palette=['#7664dc','#159edb','#12ae90','#eaa046','#e36887','#4b73c8','#84b953','#bd77ce','#939dae'];
@@ -20,10 +22,10 @@ export function Panel({title,note,children,tool}:{title:string;note?:string;chil
 export function Empty({text='暂无可用记录'}:{text?:string}){
     return <div className="cp-empty">{text}</div>;
 }
-type Item={id:string;name:string;detail?:string;search?:string};
+type Item={id:string;name:string;detail?:string;search?:string;imageAsin?:string};
 export type Columns<T>=[keyof T,string,((v:number|null)=>string)?][];
-export function Ranking<T extends Item>({title,note,rows,columns,onPick,label,searchable=true,initial}:{
-    key?:string;title:string;note?:string;rows:T[];columns:Columns<T>;onPick?:(r:NoInfer<T>)=>void;label:string;searchable?:boolean;initial?:number
+export function Ranking<T extends Item>({title,note,rows,columns,onPick,label,searchable=true,initial,images}:{
+    key?:string;title:string;note?:string;rows:T[];columns:Columns<T>;onPick?:(r:NoInfer<T>)=>void;label:string;searchable?:boolean;initial?:number;images?:ProductImageLookup
 }){
     const [order,sort]=useState(initial||0),[desc,reverse]=useState(true);
     const [page,go]=useState(0),[query,search]=useState('');
@@ -44,7 +46,9 @@ export function Ranking<T extends Item>({title,note,rows,columns,onPick,label,se
             {columns.map(([,name],i)=><th key={name} aria-sort={order===i?desc?'descending':'ascending':'none'}>
                 <button onClick={()=>{sort(i);reverse(i===order?!desc:true);go(0)}}>{name}{order===i?desc?' ↓':' ↑':''}</button>
             </th>)}</tr></thead><tbody>{list.slice(current*10,current*10+10).map(r=>{
-                const text=<span title={[r.name,r.detail].filter(Boolean).join(' · ')}><b>{r.name}</b>{r.detail&&<small>{r.detail}</small>}</span>;
+                const text=<span className="ds-name" title={[r.name,r.detail].filter(Boolean).join(' · ')}>
+                    {images&&r.imageAsin&&<ProductImageThumb url={resolveProductImage(images,{asin:r.imageAsin,productName:r.detail})} asin={images.parentChild?.get(normImageKey(r.imageAsin))||r.imageAsin} label={r.detail||r.name}/>}
+                    <span><b>{r.name}</b>{r.detail&&<small>{r.detail}</small>}</span></span>;
                 return <tr key={r.id} onClick={onPick?()=>onPick(r):undefined} className={onPick?'ds-link':''}>
                     <td>{onPick?<button>{text}<ChevronRight size={14}/></button>:text}</td>
                     {columns.map(([k,name,fmt])=><td key={name} className={Number(r[k])<0?'od-bad':''}>{(fmt||num)(r[k] as number|null)}</td>)}

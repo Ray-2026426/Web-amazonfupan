@@ -43,20 +43,29 @@ export const buildProductImageLookup = (rows: ProductImageRow[], salesRows: Data
     const byParent = new Map<string, string>();
     const parentChild = new Map<string, string>();
     if (salesRows.length) {
-        const best = new Map<string, { asin: string; qty: number }>();
+        // 按父体累计销量，取合计最高的子体，避免某一天冲高就盖过真正的热销子体。
+        const totals = new Map<string, Map<string, number>>();
         for (const row of salesRows) {
             const parent = row.parent_asin || '';
             const child = row.child_asin || '';
             if (!parent || !/^[A-Z0-9]{10}$/i.test(child) || normImageKey(parent) === normImageKey(child)) continue;
-            const qty = Number(row.sales_quantity) || 0;
-            const current = best.get(parent);
-            if (!current || qty > current.qty) best.set(parent, { asin: child, qty });
+            const key = normImageKey(parent);
+            const byChild = totals.get(key) || new Map<string, number>();
+            const code = child.trim().toUpperCase();
+            byChild.set(code, (byChild.get(code) || 0) + (Number(row.sales_quantity) || 0));
+            totals.set(key, byChild);
         }
-        for (const [parent, pick] of best) {
-            parentChild.set(normImageKey(parent), pick.asin);
-            if (bySku.has(normImageKey(parent))) continue;
-            const url = bySku.get(normImageKey(pick.asin));
-            if (url) byParent.set(normImageKey(parent), url);
+        for (const [parent, byChild] of totals) {
+            let pick = '';
+            let qty = -1;
+            for (const [asin, n] of byChild) {
+                if (n > qty) { pick = asin; qty = n; }
+            }
+            if (!pick) continue;
+            parentChild.set(parent, pick);
+            if (bySku.has(parent)) continue;
+            const url = bySku.get(normImageKey(pick));
+            if (url) byParent.set(parent, url);
         }
     }
 
@@ -85,7 +94,16 @@ export const resolveProductImage = (
             const hit = lookup.bySku.get(normImageKey(k));
             if (hit) return hit;
         }
-        // 父 ASIN：用它销量最高的子体图片
+        // 父 ASIN 没有自己的主图：用本期销量最高的子体图，没有上传图时用该子体的亚马逊主图。
+        if (opts.asin && lookup.parentChild) {
+            const child = lookup.parentChild.get(normImageKey(opts.asin));
+            if (child && normImageKey(child) !== normImageKey(opts.asin)) {
+                const uploaded = lookup.bySku.get(normImageKey(child));
+                if (uploaded) return uploaded;
+                const childImage = amazonImageUrl(child);
+                if (childImage) return childImage;
+            }
+        }
         if (opts.asin && lookup.byParent) {
             const parentHit = lookup.byParent.get(normImageKey(opts.asin));
             if (parentHit) return parentHit;

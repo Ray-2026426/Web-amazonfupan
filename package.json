@@ -9,7 +9,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "fields:collect": "node scripts/sync/run.mjs --fields-only --days 1 --with-inventory",
-    "test": "node --test scripts/review.test.mjs scripts/operating-desk.test.mjs scripts/metrics.test.mjs scripts/period.test.mjs scripts/daily-export.test.mjs scripts/plan-chunks.test.mjs scripts/sync/cloud-bridge.test.mjs scripts/sync/source-archive.test.mjs scripts/radar.test.mjs scripts/anomaly-cards.test.mjs",
+    "test": "node --test scripts/review.test.mjs scripts/operating-desk.test.mjs scripts/metrics.test.mjs scripts/period.test.mjs scripts/daily-export.test.mjs scripts/plan-chunks.test.mjs scripts/sync/cloud-bridge.test.mjs scripts/sync/source-archive.test.mjs scripts/radar.test.mjs scripts/anomaly-cards.test.mjs scripts/campaign-report.test.mjs scripts/topic-report.test.mjs",
     "bundle:check": "node scripts/check-bundle.mjs",
     "check": "npm run typecheck && npm run test && npm run build && npm run bundle:check",
     "preview": "vite preview",

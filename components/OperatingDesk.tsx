@@ -5,7 +5,8 @@ import { queue, ratio, type Diagnosis, type Signal } from '../utils/signals';
 import React, { useMemo, useState } from 'react';
 import { Copy, Check, X } from 'lucide-react';
 import type { FilterState, TargetRow } from '../types';
-import { type ProductImageLookup, formatDate } from '../utils';
+import { resolveProductImage, type ProductImageLookup, formatDate } from '../utils';
+import {ProductImageThumb} from './ProductImageThumb';
 import { productList, trafficReady } from '../utils/workbench';
 import './operating-desk.css';
 import {ParentAlerts} from './ParentAlerts';
@@ -64,8 +65,8 @@ const rules=<details className="od-note"><summary>预警规则与数据口径</s
     <p>子体仍沿用原过程规则：花费 ≥ $15、点击 ≥ 15 且广告订单和广告销售均为零，或花费 ≥ $20 且 ACOS ≥ 45%，或花费 ≥ $30 且 TACOS ≥ 25%。访问、订单转化降幅 ≥ 30%。可售不足 14 天且销量 ≥ 5。退款金额 ≥ $30 且占销售额 ≥ 12%。</p>
 </details>;
 
-function Detail({p,period,close,drill,context}:{context:Omit<EvidenceProps,'p'>;
-    p:Diagnosis;period:string;close:()=>void;drill:DeskProps['drill'];
+function Detail({p,period,close,drill,context,imageLookup}:{context:Omit<EvidenceProps,'p'>;
+    p:Diagnosis;period:string;close:()=>void;drill:DeskProps['drill'];imageLookup?:ProductImageLookup;
 }){
     const {row:r,now:n,trend,rank}=p;
     const metrics=[
@@ -76,7 +77,8 @@ function Detail({p,period,close,drill,context}:{context:Omit<EvidenceProps,'p'>;
         ['评分',score(p)],['评论快照',r.review_count?num(r.review_count):'—'],['大类排名',rank?.bsr_rank?'#'+num(rank.bsr_rank):'—'],['小类排名',rank?.sub_rank?'#'+num(rank.sub_rank):'—']
     ];
     return <dialog className="od-detail" ref={showDialog} onCancel={close} aria-label="商品诊断">
-        <header><div><h2>{r.product_name||r.child_asin}</h2><small>{r.child_asin} <CopyAsin asin={r.child_asin}/> · {r.country} · {r.shop_name} · {r.manager}</small></div>
+        <header><div className="ds-name"><ProductImageThumb url={resolveProductImage(imageLookup,{asin:r.child_asin,productName:r.product_name})} asin={r.child_asin} label={r.product_name}/>
+            <div><h2>{r.product_name||r.child_asin}</h2><small>{r.child_asin} <CopyAsin asin={r.child_asin}/> · {r.country} · {r.shop_name} · {r.manager}</small></div></div>
             <button className="od-close" aria-label="关闭商品诊断" onClick={close}><X size={18}/></button></header>
         <small>{period}</small>
         <div key={JSON.stringify([p.key,period,context.version])}><ProductEvidence p={p} {...context}/></div>
@@ -110,7 +112,6 @@ function showDialog(el:HTMLDialogElement|null){if(el&&!el.open)el.showModal()}
 
 export default function OperatingDesk({historySource,firstScreen,source,corrected,inventory,reviews,refunds,terms,imageLookup,view,data,targets,filters,reports,scopeBar,scope,drill}:DeskProps) {
     const version=source+' · USD · '+(corrected?'毛利加回国际运费':'领星原始毛利');
-    const reportVersion=version+(data?.basis?' · 按当前归属':' · 按当时归属');
     const cockpitControls=useCockpitControls();
     const [revision,invalidate]=React.useReducer(v=>v+1,0);
     const [detailId,setDetailId]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(window.location.hash.slice(1)).get('item')||'');
@@ -163,7 +164,7 @@ export default function OperatingDesk({historySource,firstScreen,source,correcte
             <ParentAlerts items={all} imageLookup={imageLookup} open={setDetail} />
             {rules}
         </>}
-        {detail && <Detail context={{initialTab,viewQuery:data.mode?toQuery(data.mode,filters,!!data.basis):undefined,metric:metrics.get(detail.key),compareLabels,onSave:invalidate,source,corrected,inventory,reviews,terms,refunds,start:filters.startDate,end,version,stockDate:data.stockDate}} p={detail} period={period} close={()=>setDetail(null)} drill={drill}/>}
+        {detail && <Detail imageLookup={imageLookup} context={{initialTab,viewQuery:data.mode?toQuery(data.mode,filters):undefined,metric:metrics.get(detail.key),compareLabels,onSave:invalidate,source,corrected,inventory,reviews,terms,refunds,start:filters.startDate,end,version,stockDate:data.stockDate}} p={detail} period={period} close={()=>setDetail(null)} drill={drill}/>}
 
     </div>;
 }

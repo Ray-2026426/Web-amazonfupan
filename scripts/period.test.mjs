@@ -244,6 +244,12 @@ test('a parent with no uploaded photos can look up its child ASIN', () => {
     { parent_asin: 'B000000001', child_asin: 'B000000003', sales_quantity: 5 },
   ]);
   assert.equal(imageLookup.parentChild.get('b000000001'), 'B000000003');
+  const summed = utils.buildProductImageLookup([], [
+    { parent_asin: 'B000000001', child_asin: 'B000000002', sales_quantity: 4 },
+    { parent_asin: 'B000000001', child_asin: 'B000000002', sales_quantity: 4 },
+    { parent_asin: 'B000000001', child_asin: 'B000000003', sales_quantity: 5 },
+  ]);
+  assert.equal(summed.parentChild.get('b000000001'), 'B000000002');
 });
 
 test('未结月等天对比、短月与日均基期独立处理，不用整月冒充同期',()=>{

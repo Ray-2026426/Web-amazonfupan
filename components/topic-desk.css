@@ -1,0 +1,14 @@
+.td-form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:16px var(--tl-pad)}
+.td-form label{display:grid;gap:6px;font-size:12px;color:var(--tl-muted);min-width:140px}
+.td-form input,.td-form select{min-height:36px;border:1px solid var(--tl-line);border-radius:8px;padding:0 10px;background:var(--tl-card);color:var(--tl-ink)}
+.td-form .td-grow{flex:1;min-width:220px}
+.td-note{padding:0 var(--tl-pad) 14px;color:var(--tl-muted);font-size:13px;line-height:1.7}
+.td-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:0 var(--tl-pad) 16px}
+.td-kpis article{background:var(--tl-soft);border-radius:12px;padding:12px}
+.td-kpis b{display:block;font-size:22px;margin-top:4px}
+.td-child{display:flex;align-items:center;gap:8px}
+.td-child img,.td-hero img{width:36px;height:36px;object-fit:cover;border-radius:8px;background:var(--tl-soft)}
+.td-hero{display:flex;gap:12px;align-items:center;padding:0 var(--tl-pad) 12px}
+.td-hero img{width:52px;height:52px}
+.td-list{padding:0 var(--tl-pad) 16px;display:grid;gap:8px}
+.td-list p{margin:0;line-height:1.6}

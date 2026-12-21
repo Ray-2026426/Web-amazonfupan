@@ -376,8 +376,8 @@ test('当前归属只映射同店同币种比较期，冲突字段单独保留�
   assert.equal(parent.rows[0][parent.columns.indexOf('环比增减')],50);
   assert.equal(child.rows[0][child.columns.indexOf('上期原父体')],'旧父体');
   assert.equal(child.rows[0][child.columns.indexOf('上期原负责人')],'原负责人');
-  const search=new URLSearchParams(viewUrl.toQuery('week',{startDate:start,endDate:finish,managers:['新负责人']},true));
-  assert.equal(search.get('basis'),'current');
+  const search=new URLSearchParams(viewUrl.toQuery('week',{startDate:start,endDate:finish,managers:['新负责人']}));
+  assert.equal(search.get('basis'),null);
   assert.equal(search.get('manager'),'新负责人');
   assert.equal(search.get('mode'),'week');
 });
@@ -644,6 +644,16 @@ test('投放方式仅使用明示字段，并隔离日期、店铺、广告 ASIN
   assert.deepEqual(r.campaigns.map(g=>g.mode),['手动','未标注','自动']);
   assert.equal(ds.campaignTotals(r.campaigns).spend,20);
   assert.equal(ds.campaignTotals(r.campaigns).orders,null);
+});
+test('领星活动汇总不要求逐日商品行',()=>{
+  const board=ds.campaignBoard([
+    {date:start,asin:'',sid:'1',shop:'美店',country:'美国',currency:'USD',campaign:'手',mode:'手动',spend:30,output:60,orders:3},
+    {date:start,asin:'',sid:'1',shop:'美店',country:'美国',currency:'USD',campaign:'自',mode:'自动',spend:70,output:70,orders:1},
+  ]);
+  assert.equal(board.matched,2);
+  assert.equal(board.products.length,0);
+  assert.equal(ds.campaignTotals(board.campaigns).spend,100);
+  assert.deepEqual(board.campaigns.map(g=>g.mode).sort(),['手动','自动']);
 });
 test('流量广告五个视角均可在 Node 渲染，空范围、父体与活动导入不出现假值',()=>{
   const views={'流量广告':{'流量漏斗':'商品流量效率','广告效率':'ACOS 分布','自然与广告':'订单归因明细','投放方式':'广告活动表现','投放结构':'商品渠道花费'}};

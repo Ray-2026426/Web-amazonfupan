@@ -44,14 +44,15 @@ export function parentGroups(items:Diagnosis[]){
     }).sort((a,b)=>a.judge.priority-b.judge.priority||a.best.priority-b.best.priority||b.alerts.length-a.alerts.length||b.best.exposure-a.best.exposure);
 }
 type Group=ReturnType<typeof parentGroups>[number];
-export function ParentVariants({group:g,open}:{group:Group;open:(p:Diagnosis,tab?:string)=>void}){
+export function ParentVariants({group:g,open,imageLookup}:{group:Group;open:(p:Diagnosis,tab?:string)=>void;imageLookup?:ProductImageLookup}){
     return <div className="od-scroll pa-table"><table>
         <thead><tr>{['店铺子体','销量','毛利','环比增减','毛利贡献','访问','订单 CVR','广告费','ACOS','可售天数','判断与证据','曝光','点击','CTR','CPC','广告 CVR','评分','小类排名'].map(v=><th key={v}>{v}</th>)}</tr></thead>
         <tbody>{g.children.map(p=>{
             const n=p.now,ready=!!n.samples;
             const share=g.judge.delta!=null&&g.judge.delta<0&&p.delta!=null&&p.delta<0?p.delta/g.judge.delta:null;
-            return <tr key={p.key}><td><button className="od-link" onClick={()=>open(p,evidence(p.signals[0]))}>{p.row.child_asin} ›</button>
-                <small>{p.row.shop_name} · {p.row.product_name}</small></td>
+            return <tr key={p.key}><td><span className="ds-name"><ProductImageThumb url={resolveProductImage(imageLookup,{asin:p.row.child_asin,productName:p.row.product_name})} asin={p.row.child_asin} label={p.row.product_name}/>
+                <span><button className="od-link" onClick={()=>open(p,evidence(p.signals[0]))}>{p.row.child_asin} ›</button>
+                <small>{p.row.shop_name} · {p.row.product_name}</small></span></span></td>
                 <td>{ready?num(n.units):'—'}</td><td>{p.hasProfit?cash(n.profit):'—'}</td><td className={p.delta<0?'od-bad':''}>{cash(p.delta)}</td>
                 <td>{share==null?'—':pct(share)}</td>
                 <td>{ready&&!n.incomplete?num(n.sessions):'—'}</td><td>{pct(p.cvr)}</td><td>{ready?cash(n.spend):'—'}</td>
@@ -65,11 +66,11 @@ export function ParentVariants({group:g,open}:{group:Group;open:(p:Diagnosis,tab
         })}</tbody></table></div>;
 }
 function showDialog(el:HTMLDialogElement|null){if(el&&!el.open)el.showModal()}
-function ParentSheet({group:g,open,close}:{group:Group;open:(p:Diagnosis,tab?:string)=>void;close:()=>void}){
+function ParentSheet({group:g,open,close,imageLookup}:{group:Group;open:(p:Diagnosis,tab?:string)=>void;close:()=>void;imageLookup?:ProductImageLookup}){
     const judge=g.judge,r=g.best.row;
     return <dialog className="od-detail pa-sheet" ref={showDialog} onCancel={close} aria-label="父体下的子体">
-        <header><div><h2>{r.product_name||g.parent}</h2>
-            <small>{g.site} · {g.parent} · {g.children.length} 个子体</small></div>
+        <header><div className="ds-name"><ProductImageThumb url={resolveProductImage(imageLookup,{asin:g.parent,productName:r.product_name})} asin={g.parent} label={r.product_name||g.parent}/><div><h2>{r.product_name||g.parent}</h2>
+            <small>{g.site} · {g.parent} · {g.children.length} 个子体</small></div></div>
             <button className="od-close" aria-label="关闭子体列表" onClick={close}>×</button></header>
         <div className="pa-judge">
             <span>本期毛利 <b>{cash(judge.profit)}</b></span>
@@ -81,7 +82,7 @@ function ParentSheet({group:g,open,close}:{group:Group;open:(p:Diagnosis,tab?:st
             <strong><span className={'od-tag level'+s.level}>{s.level===1?'优先':s.level===2?'关注':'参考'}</span>{s.title}</strong>
             <small>{s.evidence}</small><p>{s.next}</p>
         </article>)}</div>:<p className="od-empty">父体整体未触发更深层规则，下面仍列出各子体原有判断。</p>}
-        <ParentVariants group={g} open={open}/>
+        <ParentVariants group={g} open={open} imageLookup={imageLookup}/>
     </dialog>;
 }
 export function ParentAlerts({items,imageLookup,open}:{items:Diagnosis[];imageLookup?:ProductImageLookup;open:(p:Diagnosis,tab?:string)=>void}){
@@ -118,7 +119,7 @@ export function ParentAlerts({items,imageLookup,open}:{items:Diagnosis[];imageLo
             return <article className="od-panel pa-card" key={g.id}>
                 <button type="button" className="pa-open" onClick={()=>setOpened(g.id)}>
                     <span className="pa-head">
-                        <ProductImageThumb url={resolveProductImage(imageLookup,{asin:r.child_asin,productName:r.product_name})} asin={r.child_asin}/>
+                        <ProductImageThumb url={resolveProductImage(imageLookup,{asin:g.parent,productName:r.product_name})} asin={g.parent} label={r.product_name||g.parent}/>
                         <span><b>{r.product_name||g.parent}</b><small>{g.site} · {g.parent}</small></span>
                         <span className={'od-tag level'+(severity||3)}>{severity===1?'优先':severity===2?'关注':severity===3?'参考':'未触发'}</span>
                     </span>
@@ -133,6 +134,6 @@ export function ParentAlerts({items,imageLookup,open}:{items:Diagnosis[];imageLo
             </article>;
         })}</div>
         {limit<visible.length&&<button className="od-link" onClick={()=>more(limit+12)}>加载更多 · 还有 {visible.length-limit} 个父体</button>}
-        {current&&<ParentSheet group={current} open={(p,tab)=>{setOpened('');open(p,tab)}} close={()=>setOpened('')}/>}
+        {current&&<ParentSheet group={current} imageLookup={imageLookup} open={(p,tab)=>{setOpened('');open(p,tab)}} close={()=>setOpened('')}/>}
     </div>
 }

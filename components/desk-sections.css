@@ -19,6 +19,9 @@
 .ds-panel :is(th,td):first-child{text-align:left;position:sticky;left:0;z-index:1}
 .ds-panel td:first-child{background:var(--bg)}
 .ds-panel td:first-child span{display:block;min-width:115px;max-width:clamp(160px,25cqw,410px)}
+.ds-panel td:first-child .ds-name{display:flex;align-items:center;gap:8px;min-width:0;max-width:clamp(220px,28cqw,460px)}
+.ds-panel td:first-child .ds-name>span:last-child{min-width:0;max-width:none;flex:1}
+.ds-panel td:first-child .ds-name>span.inline-flex{display:inline-flex;min-width:32px;max-width:32px}
 .ds-panel td :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis}
 .ds-panel td button{text-align:left;color:var(--accent)}
 .ds-panel tr.ds-link{cursor:pointer}

@@ -1,7 +1,8 @@
-import React,{useMemo,useRef,useState} from 'react';
-import {Upload} from 'lucide-react';
+import React,{useEffect,useMemo,useState} from 'react';
 import type {DataRow} from '../types';
-import {adMetrics,acosBands,channelMix,divide,groupRows,productGroups,matchCampaigns,campaignTotals,type CampaignLine,type ProductGroup} from '../utils/deskAnalysis';
+import type {ProductImageLookup} from '../utils';
+import {CLOUD_API_URL,getCloudToken} from '../cloudData';
+import {adMetrics,acosBands,channelMix,divide,groupRows,productGroups,matchCampaigns,campaignBoard,campaignTotals,type CampaignLine,type ProductGroup} from '../utils/deskAnalysis';
 import {pct} from './CockpitTrend';
 import {productKey} from '../utils/workbench';
 import {Bars,Cards,Panel,Ranking,Scatter,Stacks,cash,fixed,num,palette,type PickProduct} from './DeskCharts';
@@ -10,25 +11,57 @@ export const adPages=['流量漏斗','广告效率','自然与广告','投放方
 export type AdPage=typeof adPages[number];
 export type CampaignReport={lines:CampaignLine[];total:number;filename:string};
 type Props={page:AdPage;rows:DataRow[];childrenMode:boolean;pick:PickProduct;from:string;to:string;
-    report?:CampaignReport;setReport:(r?:CampaignReport)=>void};
+    imageLookup?:ProductImageLookup;report?:CampaignReport;setReport?:(r?:CampaignReport)=>void};
+type CampaignView={matched:number;campaigns:({id:string;name:string;detail:string;mode:string;store:string}&ReturnType<typeof campaignTotals>)[];byProduct:Map<string,CampaignLine[]>;products:DataRow[]};
 
-function Campaigns({rows,from,to,report,setReport,pick,childrenMode}:Props){
-    const file=useRef<HTMLInputElement>(null);
-    const [error,fail]=useState(''),[busy,loading]=useState(false);
-    async function read(f:File){
-        if(!f)return;
-        loading(true);fail('');
-        try{
-            const {parseCampaignReport}=await import('../dataLoader');
-            const parsed=await parseCampaignReport(f);
-            setReport({...parsed,filename:f.name});
-        }catch(e){fail(e instanceof Error?e.message:'读取失败，请检查文件格式')}
-        finally{loading(false)}
+function shopSpendQuery(rows:DataRow[]){
+    const map=new Map<string,number>();
+    for(const r of rows){
+        const sid=String(r.sid||'').trim(),n=Number(r.ad_spend);
+        if(!/^\d{1,20}$/.test(sid)||!Number.isFinite(n)||n<0)continue;
+        map.set(sid,(map.get(sid)||0)+n);
     }
-    const {campaigns,matched,byProduct,products}:ReturnType<typeof matchCampaigns>=useMemo(()=>matchCampaigns(report?.lines||[],rows,from,to),[report,rows,from,to]);
+    return [...map].filter(([,n])=>n>0).sort(([a],[b])=>a.localeCompare(b)).map(([sid,n])=>sid+':'+n.toFixed(2)).join(',');
+}
+
+async function readJson(res:Response){
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(body.message||'领星广告活动暂时读不到');
+    return Array.isArray(body.lines)?body.lines as CampaignLine[]:[];
+}
+
+async function loadCampaigns(from:string,to:string,shops:string,signal:AbortSignal){
+    const query=new URLSearchParams({from,to,shops});
+    const local=await fetch('/api/local-campaigns?'+query,{signal});
+    if(local.status!==404)return readJson(local);
+    const token=getCloudToken();
+    const base=CLOUD_API_URL||'';
+    return readJson(await fetch(base+'/api/campaigns?'+query,{signal,headers:token?{Authorization:'Bearer '+token}:{}}));
+}
+
+function Campaigns({rows,from,to,report,pick,childrenMode,imageLookup}:Props){
+    const shops=useMemo(()=>shopSpendQuery(rows),[rows]);
+    const [remote,setRemote]=useState<CampaignLine[]|null>(null);
+    const [error,fail]=useState('');
+    const [busy,loading]=useState(!report);
+    useEffect(()=>{
+        if(report)return;
+        if(!from||!to||!shops){setRemote([]);loading(false);return}
+        const ac=new AbortController();
+        loading(true);fail('');
+        loadCampaigns(from,to,shops,ac.signal).then(lines=>{if(!ac.signal.aborted)setRemote(lines)})
+            .catch(e=>{if(!ac.signal.aborted&&e?.name!=='AbortError'){setRemote(null);fail(e instanceof Error?e.message:'领星广告活动暂时读不到')}})
+            .finally(()=>{if(!ac.signal.aborted)loading(false)});
+        return()=>ac.abort();
+    },[report,from,to,shops]);
+    const view:CampaignView=useMemo(()=>{
+        if(report)return matchCampaigns(report.lines,rows,from,to);
+        return campaignBoard(remote||[]);
+    },[report,remote,rows,from,to]);
+    const {campaigns,matched,byProduct,products}=view;
     const types=['手动','自动','未标注'];
     const productMix=productGroups(products,childrenMode).map(g=>{
-        const lines=g.rows.flatMap(r=>byProduct.get(productKey(r)));
+        const lines=g.rows.flatMap(r=>byProduct.get(productKey(r))||[]);
         const [manual,auto,unknown]=types.map(t=>campaignTotals(lines.filter(r=>r.mode===t)).spend);
         return {...g,...campaignTotals(lines),manual,auto,unknown};
     });
@@ -42,18 +75,14 @@ function Campaigns({rows,from,to,report,setReport,pick,childrenMode}:Props){
         name,values:types.map(t=>campaignTotals(list.filter(r=>r.mode===t)).spend),sum:campaignTotals(list).spend
     })).sort((a,b)=>b.sum-a.sum);
     return <>
-        <Panel title="手动与自动投放" note="按日匹配本期广告商品 · 仅统计导入明细，切换范围自动重算"
-            tool={<div className="cp-tools">
-                <input hidden type="file" accept=".xlsx,.xls,.csv" ref={file} onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/>
-                <a className="od-link" download="广告活动明细.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF日期,广告商品ASIN,店铺ID,店铺,站点,币种,广告活动名称,投放方式,花费,广告销售额,广告订单\r\n')}>下载模板</a>
-                <button className="ds-action" disabled={busy} onClick={()=>file.current?.click()}><Upload size={15}/>{busy?'读取中':report?'替换明细':'导入活动明细'}</button>
-                {report&&<button className="od-link" onClick={()=>{setReport();fail('')}}>清除</button>}</div>}>
+        <Panel title="手动与自动投放" note={report?'按日匹配本期广告商品':'领星广告活动 · 花费按本期美元广告费拆开'}>
             <div className="ds-import">
                 {error&&<p role="alert" className="od-bad">{error}</p>}
+                {!report&&busy&&<p>正在从领星读取各店广告活动，店铺多时可能要半分钟。</p>}
+                {!report&&!busy&&!error&&!matched&&<p>这段时间没有可拆分的广告花费，或当前店铺还没有领星活动。</p>}
                 {report&&<p>{report.filename} · 匹配 {matched} / {report.total} 行 · {campaigns.length} 个店铺活动分组</p>}
                 {report&&!matched&&<p>请检查所选日期、广告商品 ASIN、店铺标识与币种是否一致。</p>}
-                <small>Excel / CSV 每行需有日期、广告商品 ASIN、店铺 ID（或店铺与站点）、币种 USD、广告活动名称、投放方式、花费、广告销售额。广告订单选填。</small>
-                <small>仅在当前工作台内存中使用。投放方式缺失归入未标注。店铺、活动名与方式相同的明细合并。</small>
+                {!report&&!!matched&&<small>手动、自动以领星活动上的投放方式为准。欧洲等站点的活动金额是当地货币，这里只用来算比例，不直接加进美元。每个活动的 ACOS 仍用该活动自己的花费和销售额。</small>}
             </div>
         </Panel>
         {!!matched&&<>
@@ -69,20 +98,20 @@ function Campaigns({rows,from,to,report,setReport,pick,childrenMode}:Props){
                 ['spend','花费',cash],['share','花费占比',pct],['output','广告销售额',cash],['orders','广告订单'],['acos','ACOS',pct],['roas','ROAS',fixed],['count','活动组'] ]}/>
             <Ranking title="广告活动表现" label="活动" rows={campaigns} note="优先查看高花费项目，可按 ROAS 排序或查找投放方式"
                 columns={[[ 'spend','花费',cash],['output','广告销售额',cash],['acos','ACOS',pct],['roas','ROAS',fixed],['orders','广告订单']]}/>
-            <Ranking title="商品投放方式" label={childrenMode?'店铺子体':'站点 × 父体'} rows={productMix} onPick={pick}
+            {!!products.length&&<Ranking title="商品投放方式" label={childrenMode?'店铺子体':'站点 × 父体'} rows={productMix} onPick={pick} images={imageLookup}
                 note={childrenMode?'点击子体查看广告诊断':'点击父体查看各店铺子体的投放方式'} columns={[
                     ['spend','花费',cash],['manual','手动花费',cash],['auto','自动花费',cash],['unknown','未标注',cash],
-                    ['output','广告销售额',cash],['acos','ACOS',pct],['roas','ROAS',fixed]]}/>
+                    ['output','广告销售额',cash],['acos','ACOS',pct],['roas','ROAS',fixed]]}/>}
         </>}
     </>;
 }
 export default function AdDesk(props:Props){
-    const {page,rows,childrenMode,pick}=props;
+    const {page,rows,childrenMode,pick,imageLookup}=props;
     const all=useMemo(()=>adMetrics(rows),[rows]);
     const groups:(ProductGroup & ReturnType<typeof adMetrics>)[]=useMemo(()=>productGroups(rows,childrenMode).map(g=>({...g,...adMetrics(g.rows)})),[rows,childrenMode]);
     const label=childrenMode?'店铺子体':'站点 × 父体';
     const drill=childrenMode?'点击子体查看诊断':'点击父体下钻至店铺子体';
-    const list={label,onPick:pick};
+    const list={label,onPick:pick,images:imageLookup};
     const base={...list,rows:groups};
     const paid=groups.filter(r=>r.spend>0||r.output>0);
     const [risk,filter]=useState(false);

@@ -113,8 +113,9 @@ function Plot({points,metric,grain}:{points:Point[];metric:Indicator;grain:Perio
     </div>;
 }
 
-export function CockpitTrend({metric,group,data,source,filters,corrected}:{
-    metric:Indicator;group:Group;data:AnalysisData;source?:HistorySource;filters:FilterState;corrected:boolean
+const spanDays=(from:string,to:string)=>from&&to&&from<=to?Math.round((Date.parse(to)-Date.parse(from))/86400000)+1:0;
+export function CockpitTrend({metric,group,data,source,filters,corrected,plan='full'}:{
+    metric:Indicator;group:Group;data:AnalysisData;source?:HistorySource;filters:FilterState;corrected:boolean;plan?:'pace'|'full'
 }) {
     const history=useHistory(data,source,filters,corrected);
     const {rows,from,end,grain:minimum}=history;
@@ -131,10 +132,16 @@ export function CockpitTrend({metric,group,data,source,filters,corrected}:{
     const valid=points.filter(p=>p.actual!=null);
     const prior=group.stats[metric].changes;
     const monthOrWeek=data.grain && data.grain!=='day';
+    const selectedDays=spanDays(filters.startDate,filters.endDate);
+    const intervalTarget=group.stats[metric].full;
+    const paceTarget=plan==='pace'?group.stats[metric].pace:null;
+    const paceDays=plan==='pace'?spanDays(filters.startDate,end):0;
     return <section className="od-panel cp-trend">
         <header><div><h2>{indicators[metric]}趋势</h2>
             <small>{from<filters.startDate?from+' 至 '+end+' · 按'+unit[grain]:history.remote&&monthOrWeek?'按日明细汇总，可能与归档有差异':from+' 至 '+(end||'—')}
-            {points.some(p=>p.target!=null)&&<span className="cp-dash">目标</span>}</small></div>
+            <span className="cp-interval" title="月目标 ÷ 当月天数 × 所选天数。跨月按各自月份分段。">区间目标 {format(metric,intervalTarget)}{selectedDays?` · ${selectedDays} 天`:''}</span>
+            {paceDays>0&&paceDays!==selectedDays&&<span title="算到已有数据的最后一天">序时目标 {format(metric,paceTarget)} · {paceDays} 天</span>}
+            {points.some(p=>p.target!=null)&&<span className="cp-dash">{grain==='day'?'每日':grain==='week'?'每周':'每月'}目标</span>}</small></div>
             {grains.length>1&&<div className="cp-switch">{grains.map(g=><button key={g} aria-pressed={grain===g} onClick={()=>choose(g)}>按{unit[g]}</button>)}</div>}
         </header>
         {history.loading?<div className="cp-empty" role="status">正在读取日趋势…</div>:valid.length>=2?

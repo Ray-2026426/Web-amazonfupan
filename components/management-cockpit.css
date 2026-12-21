@@ -16,6 +16,9 @@ html.dark .cp{--cp-plan:#efb660}
 .cp .cp-switch button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px #2920571a}
 .cp .cp-nav .cp-switch button[aria-pressed=true]{color:#fff;background:var(--tl-action);box-shadow:none}
 .cp-cards,.cp-charts{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.cp .cp-traffic{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cp-traffic article{display:grid;gap:4px;align-content:start;padding:var(--tl-pad)}
+.cp-traffic strong{font-size:clamp(22px,2cqw,32px);font-weight:650;letter-spacing:-.03em}
 .od .cp-kpi{display:flex;flex-direction:column;gap:4px;align-items:stretch;text-align:left;color:var(--ink);padding:13px clamp(12px,1.2cqw,20px);font-weight:400}
 .od .cp-kpi:hover{border-color:var(--accent)}
 .od .cp-kpi[aria-pressed=true]{
@@ -45,6 +48,7 @@ html.dark .cp{--cp-plan:#efb660}
 .cp h2{font-size:16px}
 .cp header small{font-size:12px}
 .cp-trend,.cp-mix{display:flex;flex-direction:column;min-width:0}
+.cp-interval{margin-left:12px;color:var(--ink);font-weight:650}
 .cp-dash{color:var(--tl-warning);margin-left:12px}
 .cp-dash:before{content:"";display:inline-block;border-top:2px dashed var(--cp-plan);vertical-align:middle;width:18px;margin-right:4px}
 .cp-plot{margin:0 16px 8px;min-width:0}

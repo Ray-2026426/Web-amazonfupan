@@ -9,6 +9,7 @@
 .pa-findings article{background:var(--soft);border-radius:12px;padding:12px 14px;display:grid;gap:6px}
 .pa-findings p{margin:0;font-size:13px;line-height:1.6}
 .od .pa-open{display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;padding:18px;gap:14px}
+.pa-head,.pa-table .ds-name,.od-detail header .ds-name{display:flex;align-items:center;gap:10px}
 .pa-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center}
 .pa-head b,.pa-proof,.tl-deviations span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .pa-head b{font-size:15px}.pa-head img{width:42px;height:42px;object-fit:contain}

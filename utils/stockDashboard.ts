@@ -160,8 +160,9 @@ export function groupStock(rows:InventoryRow[],dimension:StockDimension,unit:Sto
         const stats=stockSnapshot(items,unit);
         const name=stockParts(items[0],dimension).join(' · ');
         const detail=dimension==='asin'||dimension==='parent_asin'||dimension==='siteParent'?items[0].product_name:'';
+        const imageAsin=dimension==='asin'?items[0].asin:dimension==='parent_asin'||dimension==='siteParent'?items[0].parent_asin||items[0].asin:undefined;
         const share=summary.total>0&&stats.total!=null?stats.total/summary.total:null;
-        return {id,name,detail,share,...stats};
+        return {id,name,detail,imageAsin,share,...stats};
     });
     return {summary,groups};
 }
@@ -177,13 +178,14 @@ export function groupCoverage(rows:DataRow[],days:number,dimension:StockDimensio
         item.records.push(row);
         products.set(id,item);
     }
-    const groups=new Map<string,{name:string;rows:DataRow[]}>();
+    const groups=new Map<string,{name:string;rows:DataRow[];imageAsin?:string}>();
     for(const {last,records} of products.values()){
         const parts=stockParts({...last,asin:last.child_asin,category_2:last.sub_category},dimension);
         const id=JSON.stringify(parts);
-        if(!groups.has(id))groups.set(id,{name:parts.join(' · '),rows:[]});
+        const imageAsin=dimension==='asin'?last.child_asin:dimension==='parent_asin'||dimension==='siteParent'?last.parent_asin||last.child_asin:undefined;
+        if(!groups.has(id))groups.set(id,{name:parts.join(' · '),rows:[],imageAsin});
         groups.get(id).rows.push(...records);
     }
-    return Array.from(groups,([id,g])=>({id,name:g.name,...stockHealth(g.rows,days)}))
+    return Array.from(groups,([id,g])=>({id,name:g.name,imageAsin:g.imageAsin,...stockHealth(g.rows,days)}))
         .filter(g=>g.qty!=null).sort((a,b)=>b.qty-a.qty);
 }

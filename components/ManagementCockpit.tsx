@@ -7,6 +7,7 @@ import {OperatingInsights} from './OperatingInsights';
 import type {WorkbenchScopeState} from './WorkbenchScope';
 import {atParent,availableLenses,defaultLens,scopeKey} from '../utils/workbenchScope';
 import StockDashboard from './StockDashboard';
+import {adMetrics} from '../utils/deskAnalysis';
 import {Bars,Panel} from './DeskCharts';
 import type {Diagnosis} from '../utils/signals';
 import type {AnalysisData} from '../utils/contribution';
@@ -62,7 +63,7 @@ function MetricCard({k,group,plan,selected,select,data}:{
     return <button type="button" className="cp-kpi od-panel" aria-pressed={selected} onClick={select}>
         <span className="cp-label">{indicators[k]}<Gauge value={result.value} met={met}/></span>
         <strong className={actual<0?'od-bad':''}>{format(k,actual)}</strong>
-        <span className="cp-pair">{k==='ad_share'?'目标上限':plan==='pace'?'序时目标':'周期目标'}<b>{format(k,target)}</b></span>
+        <span className="cp-pair" title={isRatio(k)?'比率目标按本段目标销售额和目标毛利或广告费计算':'月目标 ÷ 当月天数 × 本段天数。跨月按各自月份分段。'}>{k==='ad_share'?'目标上限':plan==='pace'?'序时目标':'区间目标'}<b>{format(k,target)}</b></span>
         <span className="cp-pair">{plan==='pace'?'序时达成':'达成率'}<b className={met?'od-good':result.score==null?'':'cp-behind'}>{result.text}</b></span>
         {diff!=null&&<span className="cp-pair">差额<b className={tone(diff*direction(k))}>{gap(k,diff)}</b></span>}
         <span className="cp-compare">
@@ -153,9 +154,10 @@ function Matrix({metric,groups,lens,plan,pick,data,mode,setMode,canOpen,imageLoo
             {items.slice(index*10,index*10+10).map(({g,cells})=>{
                 const row=g.current.at(-1)||g.bases[0]?.at(-1)||g.bases[1]?.at(-1);
                 const info=lens==='variant'?[row?.shop_name,row?.product_name].filter(Boolean).join(' · '):lens==='siteParent'?row?.product_name:'';
+                const imageAsin=lens==='variant'?row?.child_asin:lens==='siteParent'?row?.parent_asin||row?.child_asin:'';
                 return <button key={g.id} className="cp-row" disabled={!canOpen(g)} onClick={()=>pick(g.id)}>
                     <span className="cp-object" title={g.name}>
-                        {info&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:row.child_asin,productName:row.product_name})} asin={row.child_asin}/>}
+                        {imageAsin&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:imageAsin,productName:row?.product_name})} asin={imageAsin} label={row?.product_name||g.name}/>}
                         <span><b>{g.name}</b>{info&&<small title={info}>{info}</small>}
                         {mode==='achievement'&&g.conflicts.length>0?<small className="cp-behind">目标暂算</small>:!g.current.length?<small>本期缺记录</small>:null}</span>
                         {canOpen(g)&&<ChevronRight size={14}/>}
@@ -225,11 +227,37 @@ export default function ManagementCockpit(props:Props){
             <small>{childrenMode?filters.countries[0]+' · '+filters.parentAsins[0]+' · ':''}{from} 至 {to}{data.hasCoverage?'':' · 区间覆盖不足'}</small>
         </div>}
         {props.scopeBar}
-        {ads?<React.Fragment key={viewKey}><AdDesk page={adPage} rows={data.currentRows} {...{from,to,report,setReport,childrenMode,pick}}/></React.Fragment>:
+        {ads?<React.Fragment key={viewKey}><AdDesk page={adPage} rows={data.currentRows} imageLookup={props.imageLookup} {...{from,to,report,setReport,childrenMode,pick}}/></React.Fragment>:
             section==='库存分析'?<StockDashboard key={scopeKey(filters)+from+to} initial={childrenMode?'asin':'brand'} inventory={data.stockDate?props.inventory:[]}
-                date={data.stockDate||''} sales={data.currentRows} days={data.dayCount}/>:
+                imageLookup={props.imageLookup} date={data.stockDate||''} sales={data.currentRows} days={data.dayCount}/>:
             section==='经营报表'?props.reports:
             <Overview {...props}/>}
+    </div>;
+}
+const count=(v:number|null)=>v==null?'—':Math.round(v).toLocaleString('zh-CN');
+function move(now:number|null,base:number|null,points=false){
+    if(now==null||base==null)return '—';
+    const delta=now-base;
+    if(points)return (delta>0?'+':'')+(delta*100).toFixed(1)+' pp';
+    if(!base)return '基期为零';
+    return (delta>0?'+':'')+(delta/Math.abs(base)*100).toFixed(1)+'%';
+}
+function TrafficFacts({data}:{data:AnalysisData}){
+    const now=useMemo(()=>adMetrics(data.currentRows),[data]);
+    const bases=useMemo(()=>data.comparison.map(c=>adMetrics(c.rows)),[data]);
+    return <div className="ds-cards cp-traffic">
+        <article className="od-panel">
+            <small>访问量</small><strong>{count(now.visits)}</strong>
+            <small>{now.visits==null?'领星流量待回填，或本段没有可用访问样本':'领星 Sessions-Total · 访问次数'}</small>
+            <span className="cp-compare">{data.comparison.map((c,i)=><span key={c.label}>{c.daily?'日均':''}{c.label}
+                <b className={tone(now.visits!=null&&bases[i].visits!=null?now.visits-bases[i].visits:null)}>{move(now.visits,bases[i].visits)}</b></span>)}</span>
+        </article>
+        <article className="od-panel">
+            <small>自然订单占比</small><strong>{pct(now.organicShare)}</strong>
+            <small>自然订单 {count(now.natural)} · 广告订单 {count(now.paid)}{now.negative?` · ${now.negative} 条负值未计入`:''}</small>
+            <span className="cp-compare">{data.comparison.map((c,i)=><span key={c.label}>{c.label}
+                <b className={tone(now.organicShare!=null&&bases[i].organicShare!=null?now.organicShare-bases[i].organicShare:null)}>{move(now.organicShare,bases[i].organicShare,true)}</b></span>)}</span>
+        </article>
     </div>;
 }
 function Overview({data,targets,filters,source,corrected,controls,scope,products,open,imageLookup}:Props){
@@ -258,7 +286,7 @@ function Overview({data,targets,filters,source,corrected,controls,scope,products
     return <div className="cp">
         {(parent||end&&end<finish)&&<div className="cp-nav">
             {parent&&<div className="cp-parent">
-                {row&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:row.child_asin,productName:row.product_name})} asin={row.child_asin}/>}
+                {row&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:filters.parentAsins[0],productName:row.product_name})} asin={filters.parentAsins[0]} label={row.product_name}/>}
                 <div><h2>父体分析 · {filters.parentAsins[0]}{row?.product_name&&<span title={row.product_name}>{row.product_name}</span>}</h2>
                     <small>{[filters.countries[0],contexts('brand'),contexts('sub_category'),contexts('manager'),groups.filter(g=>g.current.length).length+' 个店铺子体'].filter(Boolean).join(' · ')}</small></div>
             </div>}
@@ -268,17 +296,19 @@ function Overview({data,targets,filters,source,corrected,controls,scope,products
             </div>}
         </div>}
         <div className="cp-cards">{keys.map(k=><MetricCard key={k} k={k} group={group} data={data} plan={plan} selected={metric===k} select={()=>setMetric(k)}/>)}</div>
+        <TrafficFacts data={data}/>
         <div className="cp-meta">
             {!data.hasCoverage?<strong>区间覆盖不足，暂停达成和对比</strong>:!group.targets.length||group.parts.includes('未分配')?<span>暂无匹配目标</span>:null}
             {!!conflicts.length&&<details><summary>目标待核 · {conflicts.length} 组原表暂算</summary>{conflicts.map(c=><small key={c}>{c}</small>)}</details>}
             <details><summary><Info size={13}/> 指标口径</summary>
-                <small>实际 {start} 至 {end||'待核'}。月目标按自然日分摊，序时算至数据截止日，全周期算至所选结束日。冲突目标按原表暂算。</small>
+                <small>实际 {start} 至 {end||'待核'}。区间目标按月目标 ÷ 当月天数 × 本段天数，跨月分段。序时算至数据截止日，全周期算至所选结束日。冲突目标按原表暂算。</small>
+                <small>访问量取领星产品表现 sessions_total；没有合计时，电脑端 sessions 和手机端 sessions_mobile 都有值才相加。自然订单占比 = 自然订单 nature_order_items ÷（自然订单 + 广告订单 ad_order_quantity）。</small>
                 {data.comparison.map(c=><small key={c.label}>{c.label} · {formatDate(c.period.start)} 至 {formatDate(c.period.end)} · {!c.base?'基期不足':c.daily?'数量和金额比较日均':'同期合计'}</small>)}
                 <small>毛利率为毛利额除以销售额，广告占比为广告费除以销售额。两者目标同样用目标合计计算，变化用百分点（pp）。广告达成按目标占比除以实际占比，其余按实际除以目标。</small>
                 <small>变化率按增减额除以基期绝对值，零基期显示增减额。缺记录、缺字段或无有效分母显示 —。库存覆盖按可独立计算的动销商品合计可售量除以区间日均销量。</small>
             </details>
         </div>
-        <CockpitTrend {...{metric,group,data,filters,source,corrected}}/>
+        <CockpitTrend {...{metric,group,data,filters,source,corrected,plan}}/>
         <div className="cp-nav">
             <h2>分组分析</h2>
             {!parent&&<div className="cp-switch" role="group" aria-label="分组维度">

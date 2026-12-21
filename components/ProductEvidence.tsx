@@ -71,7 +71,7 @@ function Ads({p,terms,start,end}:EvidenceProps){
         })}</tbody></table></div>
         <h3>搜索词 · 本地报表</h3>
         {!!matched.length&&<small>严格匹配 {matched.length} 行 · 花费 {amount(matched.reduce((v,t)=>v+t.spend,0))} · 其余 {terms.length-matched.length} 行未计入本商品</small>}
-        {!matched.length?<small>{terms.length?'缺少可匹配的日期、站点店铺、推广 ASIN 或币种。请在专题分析核对活动汇总。':'请在专题分析导入带日期、店铺、推广 ASIN 和币种的搜索词报告。'}</small>:
+        {!matched.length?<small>{terms.length?'缺少可匹配的日期、站点店铺、推广 ASIN 或币种。':'当前范围没有匹配的本地样本。可到专题分析按商品和日期读取领星搜索词。'}</small>:
         <div className="od-scroll"><table><thead><tr><th>搜索词 / 活动</th><th>投放 / 匹配</th><th>广告位</th><th>花费</th><th>点击</th><th>广告单</th></tr></thead><tbody>{matched.map((t,i)=><tr key={i}><td>{t.search_term}<small>{t.date} · {t.campaign_name} / {t.ad_group_name}</small></td><td>{t.targeting} / {t.match_type}</td><td>{t.placement||'—'}</td><td>{amount(t.spend)}</td><td>{num(t.clicks)}</td><td>{num(t.ad_orders)}</td></tr>)}</tbody></table></div>}
     </div>;
 }
@@ -106,7 +106,7 @@ function Voice({p,refunds,reviews,start,end}:EvidenceProps){
         {items.length>0&&<details><summary>买家备注</summary>{items.filter(t=>t.buyer_comment).slice(0,30).map((t,i)=><p key={i}>{t.date} · {t.sku} · {t.buyer_comment}</p>)}</details>}
         <h3>评论 · {comments.length} 条去重样本</h3>
         {comments.slice(0,10).map((t,i)=><div key={i} className="cx-spot"><small>{t.date} · {t.rating} 星</small><b>{t.title}</b><p>{t.content}</p></div>)}
-        {!items.length&&!comments.length&&<small>当前范围没有匹配的本地样本，不能推断零退货或零差评。</small>}
+        {!items.length&&!comments.length&&<small>当前范围没有匹配的本地样本，不能推断零退货或零差评。可到专题分析按商品读取领星记录。</small>}
     </div>;
 }
 export default function ProductEvidence(props:EvidenceProps){
@@ -156,7 +156,7 @@ export default function ProductEvidence(props:EvidenceProps){
     };
     if(!n.rows)return <div className="cx-spot">本期缺记录。上期毛利 {amount(prev.profit)}，上期销量 {prev.units} 件。先核对数据范围和商品归属，暂不判断停售。</div>;
     return <div className="cx-detail">
-        <div className="od-between"><small>{version}{props.viewQuery?.includes('basis=current')?' · 按当前归属':''} · 转化样本 {p.eligibility}</small><button className="od-link" onClick={copy}><Copy size={14}/>复制链接</button></div>
+        <div className="od-between"><small>{version} · 转化样本 {p.eligibility}</small><button className="od-link" onClick={copy}><Copy size={14}/>复制链接</button></div>
         <div className="od-controls od-dims">{['毛利','流量','广告','库存','体验','逐日证据','阶段与变更'].map(k=><button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{k}</button>)}</div>
         {needHistory&&<small role="status">{daily?.key===historyKey?daily.message:'正在读取近 28 天商品明细…'}</small>}
         {tab==='毛利'&&<>

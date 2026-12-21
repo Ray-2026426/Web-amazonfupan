@@ -1,7 +1,7 @@
 import React,{useDeferredValue,useMemo,useRef,useState} from 'react';
 import {ChevronRight,Search,X} from 'lucide-react';
 import type {DataRow,InventoryRow} from '../types';
-import {inventoryShops,isPanEuWarehouse} from '../utils';
+import {inventoryShops,isPanEuWarehouse,type ProductImageLookup} from '../utils';
 import {bands,groupCoverage,groupStock,selectStock,stockConditions,type StockCondition,stockDimensions,stockFields,stockHealth,stockMetrics,
     type StockDimension,type StockMetric,type StockStep,type StockUnit} from '../utils/stockDashboard';
 import {Bars,Panel,Ranking,Stacks,num,palette} from './DeskCharts';
@@ -13,7 +13,7 @@ import './stock-dashboard.css';
 
 type Props={
     key?:string;
-    initial?:StockDimension;inventory:InventoryRow[];date:string;sales:DataRow[];days:number;
+    initial?:StockDimension;inventory:InventoryRow[];date:string;sales:DataRow[];days:number;imageLookup?:ProductImageLookup;
     children?:(inventory:InventoryRow[],sales:DataRow[])=>React.ReactNode;
 };
 type Group=ReturnType<typeof groupStock>['groups'][number];
@@ -35,7 +35,7 @@ function Coverage({sales,days}:{sales:DataRow[];days:number}){
             {h.pooled?' · 共享仓未分摊 '+h.pooled+' 个':''}{h.unknown+h.unrated?' · 资料不足 '+(h.unknown+h.unrated)+' 个':''}</small>
     </div>;
 }
-function SalesStock({date,sales,days}:Pick<Props,'sales'|'days'|'date'>){
+function SalesStock({date,sales,days,imageLookup}:Pick<Props,'sales'|'days'|'date'|'imageLookup'>){
     const [by,setBy]=useState<StockDimension>('brand');
     const groups=useMemo(()=>groupCoverage(sales,days,by),[sales,days,by]);
     const label=stockDimensions[by];
@@ -56,12 +56,12 @@ function SalesStock({date,sales,days}:Pick<Props,'sales'|'days'|'date'>){
                 </Panel>
                 <div className="od-panel inv-coverage"><Coverage {...{sales,days}}/></div>
             </div>
-            <Ranking<ReturnType<typeof groupCoverage>[number]> key={by} rows={groups} label={label} title={label+'库存明细'} note="仅含业绩商品 · 共享仓组内去重，跨组不可相加"
+            <Ranking<ReturnType<typeof groupCoverage>[number]> key={by} rows={groups} label={label} images={imageLookup} title={label+'库存明细'} note="仅含业绩商品 · 共享仓组内去重，跨组不可相加"
                 columns={[[ 'qty','可售量'],['cover','动销覆盖（天）'],['low','不足 14 天'],['slow','积压或滞销'],['pooled','共享仓子体']]}/>
         </>}
     </section>;
 }
-export default function StockDashboard({initial='brand',inventory=[],date,sales,days,children}:Props){
+export default function StockDashboard({initial='brand',inventory=[],date,sales,days,imageLookup,children}:Props){
     const [unit,setUnit]=useState<StockUnit>('cost');
     const [dimension,groupBy]=useState<StockDimension>(initial);
     const [metric,rankBy]=useState<StockMetric>('total');
@@ -92,7 +92,7 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
     };
     const canFocus=dimension!=='asin'&&!path.some(p=>p.dimension===dimension);
     const reset=()=>{setPath([]);search('');filter('全部记录');groupBy(initial)};
-    if(!inventory.length)return <SalesStock {...{date,sales,days}}/>;
+    if(!inventory.length)return <SalesStock {...{date,sales,days,imageLookup}}/>;
     return <section ref={top} className="cp inv-dashboard" aria-label="库存仪表盘">
         <div className="od-panel cp-stock">
             <header><div><h2>库存仪表盘</h2><small>{date?'库存快照 '+date:'导入库存 · 日期未知'} · {rows.length} 行 · {measure}
@@ -137,7 +137,7 @@ export default function StockDashboard({initial='brand',inventory=[],date,sales,
                         caption:show(g.ages.reduce((s,n)=>s+(n??0),0))}))}/>
                 </Panel>
             </div>
-            <Ranking<Group> key={JSON.stringify([unit,dimension,metric,path,needle,condition])} label={label} rows={groups}
+            <Ranking<Group> key={JSON.stringify([unit,dimension,metric,path,needle,condition])} label={label} rows={groups} images={imageLookup}
                 title={label+'库存明细'} note={measure+(canFocus?' · 点击行下钻':'')} searchable={false}
                 onPick={canFocus?focus:undefined} initial={stockFields.indexOf(metric)}
                 columns={[...stockFields.map(k=>[k,stockMetrics[k],show] as [StockMetric,string,typeof show]),['share','总库存占比',pct]]}/>

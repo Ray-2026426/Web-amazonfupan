@@ -35,7 +35,7 @@ export function reviewContext({data,targets,start,finish,version}:Context) {
         r.age_181_270_cost+r.age_271_330_cost+r.age_331_365_cost+r.age_365_plus_cost])
         .filter(r=>Number(r[3])>0).sort((a,b)=>Number(b[3])-Number(a[3])).slice(0,10):[];
     return JSON.stringify({
-        口径:version,对比归属:data.basis?'按当前归属':'按当时归属',规则版本:'2026.12',开始:start,截止:end,周期结束:finish,覆盖完整:data.hasCoverage,
+        口径:version,对比归属:data.basis?'按当前归属':'比较期未重排',规则版本:'2026.12',开始:start,截止:end,周期结束:finish,覆盖完整:data.hasCoverage,
         对照:data.comparison.map(c=>[c.label,formatDate(c.period.start),formatDate(c.period.end),!c.base?'缺基期':c.daily?'日均':'合计']),
         指标:fields.map(k=>{
             const r=summary[k],{gap,rate}=progress(r.actual,r.expected);

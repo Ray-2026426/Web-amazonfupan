@@ -17,7 +17,10 @@ export function productGroups(rows:DataRow[],children:boolean){
     return [...groupRows(rows,children?productKey:r=>JSON.stringify(parentParts(r)))].map(([id,items])=>{
         const row=items.find(r=>r.sessions_status!=='cost_only')||items[0];
         const parts=parentParts(row);
-        return {id,parts,rows:items,name:children?[row.shop_name,row.child_asin||'未分配'].join(' · '):parts.join(' · '),
+        const parent=row.parent_asin?.trim();
+        const child=row.child_asin?.trim();
+        return {id,parts,rows:items,name:children?[row.shop_name,child||'未分配'].join(' · '):parts.join(' · '),
+            imageAsin:children?child:parent&&parent!==child?parent:child,
             detail:row.product_name,search:items.map(r=>[r.manager,r.child_asin,r.product_name,r.shop_name].join(' ')).join(' ')};
     });
 }
@@ -72,7 +75,7 @@ export function acosBands(items:ReturnType<typeof adMetrics>[]){
 
 export type CampaignLine={
     date:string;asin:string;sid:string;shop:string;country:string;currency:string;campaign:string;
-    mode:string;spend:number;output:number;orders:number|null;
+    mode:string;spend:number;output:number|null;orders:number|null;
 };
 export function matchCampaigns(lines:CampaignLine[],rows:DataRow[],from:string,to:string){
     const index=groupRows(rows.filter(r=>r.child_asin&&r.sessions_status!=='cost_only'),r=>r.child_asin.trim().toUpperCase());
@@ -93,8 +96,22 @@ export function matchCampaigns(lines:CampaignLine[],rows:DataRow[],from:string,t
     const products=[...byProduct.values()].map(items=>items[0].row);
     return {matched:matched.length,campaigns,byProduct,products};
 }
+/** 领星活动报告没有商品编号，按店铺和活动汇总，不要求逐日商品行。 */
+export function campaignBoard(lines:CampaignLine[]){
+    const matched=lines.flatMap(line=>{
+        if(!(line.spend>0)&&!(line.output>0))return [];
+        const store=[line.country,line.shop].filter(Boolean).join(' · ')||'未识别店铺';
+        return [{...line,store,storeKey:String(line.sid||line.shop)+'/'+line.country}];
+    });
+    const campaigns=[...groupRows(matched,r=>JSON.stringify([r.storeKey,r.campaign,r.mode]))].map(([id,set])=>{
+        const {store,mode,campaign}=set[0];
+        return {id,name:campaign,detail:store+' · '+mode,mode,store,...campaignTotals(set)};
+    });
+    return {matched:matched.length,campaigns,byProduct:new Map<string,typeof matched>(),products:[] as DataRow[]};
+}
 export function campaignTotals(rows:Pick<CampaignLine,'spend'|'output'|'orders'>[]){
-    const spend=rows.reduce((s,r)=>s+r.spend,0),output=rows.reduce((s,r)=>s+r.output,0);
-    const orders=rows.every(r=>r.orders!=null)?rows.reduce((s,r)=>s+r.orders,0):null;
+    const spend=rows.reduce((s,r)=>s+r.spend,0);
+    const output=rows.every(r=>r.output!=null)?rows.reduce((s,r)=>s+(r.output as number),0):null;
+    const orders=rows.every(r=>r.orders!=null)?rows.reduce((s,r)=>s+(r.orders as number),0):null;
     return {spend,output,orders,roas:divide(output,spend),acos:divide(spend,output)};
 }
