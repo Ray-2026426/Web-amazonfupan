@@ -1,4 +1,4 @@
-.ws-bar,.ws-bar nav,.ws-bar button,.ws-tools,.ws-dialog header,.ws-list>div,.ws-list label,.ws-choices>label{
+.ws-bar,.ws-bar nav,.ws-bar button,.ws-tools,.ws-dialog header,.ws-list>div,.ws-list label,.ws-choices>label,.ws-actions,.ws-field .ws-drop>button{
   display:flex;align-items:center;gap:8px
 }
 .ws-bar{flex-wrap:wrap;background:var(--tl-card);border:1px solid var(--tl-line);border-radius:var(--tl-radius);padding:8px 12px;font-size:13px;color:var(--tl-body);gap:8px}
@@ -23,42 +23,39 @@
 .ws-bar nav{flex-wrap:wrap;flex:1;min-width:min(320px,100%);gap:2px}
 .ws-bar nav svg{color:var(--tl-dim);flex-shrink:0}
 .ws-bar button{border-radius:7px;min-height:32px;padding:4px 9px;gap:5px;text-align:left;overflow-wrap:anywhere}
-.ws-bar button:enabled:hover,.ws-filter,.ws-dialog .ws-dims button[aria-pressed=true]{color:var(--tl-deep);background:var(--tl-hover)}
+.ws-bar button:enabled:hover,.ws-filter{color:var(--tl-deep);background:var(--tl-hover)}
 .ws-bar button:disabled{font-weight:650;color:var(--tl-ink);cursor:default}
-.ws-dialog{margin:auto;background:var(--tl-card);color:var(--tl-ink);border:1px solid var(--tl-line);border-radius:14px;width:min(625px,95vw);max-height:92dvh;box-shadow:var(--tl-pop);font-size:13px}
+.ws-dialog{margin:auto;background:var(--tl-card);color:var(--tl-ink);border:1px solid var(--tl-line);border-radius:12px;width:min(760px,96vw);max-height:92dvh;overflow:visible;box-shadow:var(--tl-pop);font-size:13px}
 .ws-dialog::backdrop{background:#1e1a394d}
-.ws-dialog header,.ws-dialog footer{padding:12px 18px;justify-content:space-between}
-.ws-dialog header{font-size:16px;border-bottom:1px solid var(--tl-line)}
-.ws-dialog footer{border-top:1px solid var(--tl-line)}
-.ws-columns{display:grid;grid-template-columns:140px minmax(0,1fr)}
-.ws-dims{padding:12px;background:var(--tl-soft)}
-.ws-dims button,.ws-dims button[aria-pressed=true]{width:100%;justify-content:space-between;padding:8px 12px;margin-bottom:3px}
-.ws-dims b{font-size:11px;background:var(--tl-tint);padding:0 6px;color:var(--tl-deep);border-radius:5px}
-.ws-choices{padding:14px;min-width:0}
-.ws-choices>label,.ws-dialog details input{border:1px solid var(--tl-line);border-radius:8px;color:var(--tl-muted);padding:9px 12px}
-.ws-choices>label:focus-within{border-color:var(--tl-brand)}
-.ws-dialog .ws-choices input[type=search]{flex:1;min-width:0;outline:none;color:var(--tl-ink);background:transparent}
-.ws-tools{flex-wrap:wrap;justify-content:space-between;margin:6px 0;font-size:12px;color:var(--tl-muted)}
-.ws-tools button:not(.tl-primary),.ws-list button{font-size:12px;color:var(--tl-brand)}
-.ws-list{height:clamp(200px,39dvh,370px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.ws-list>div{border-bottom:1px solid var(--tl-line)}
-.ws-list label{cursor:pointer;flex:1;min-width:0;padding:9px 4px;overflow-wrap:anywhere}
-.ws-list input{accent-color:var(--tl-brand);flex-shrink:0;width:15px;height:15px}
-.ws-list small{display:block;color:var(--tl-muted);font-size:12px;margin-top:2px}
-.ws-list>div:hover{background:var(--tl-soft)}
+.ws-dialog>div{overflow:visible}
+.ws-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 18px;padding:20px 20px 8px}
+.ws-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--tl-ink);font-size:13px}
+.ws-field>span{color:var(--tl-body)}
+.ws-field .ws-drop{width:100%}
+.ws-dialog .ws-field .ws-drop>button{width:100%;min-width:0;min-height:36px;padding:6px 10px;border:1px solid var(--tl-line);border-radius:8px;background:var(--tl-card);justify-content:flex-start;color:var(--tl-ink)}
+.ws-dialog .ws-field .ws-drop>button:focus-visible,.ws-dialog .ws-field .ws-drop>button[aria-expanded=true]{border-color:var(--tl-brand);outline:2px solid color-mix(in srgb,var(--tl-brand) 25%,transparent)}
+.ws-dialog .ws-field .ws-drop>button em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-dialog .ws-field .ws-drop>button b{flex-shrink:0;font-weight:500;color:var(--tl-muted);background:var(--tl-soft);border-radius:4px;padding:0 5px}
+.ws-dialog .ws-field .ws-drop>button svg{margin-left:auto;flex-shrink:0;color:var(--tl-muted)}
+.ws-dialog .ws-field .ws-menu{width:100%;min-width:0;max-height:260px;z-index:60}
+.ws-dialog footer{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:14px 20px 16px;border-top:1px solid var(--tl-line);margin-top:12px}
+.ws-actions{margin-left:auto}
+.ws-actions button{min-height:32px;padding:4px 14px;border:1px solid var(--tl-line);border-radius:8px;background:var(--tl-card)}
+.ws-actions .tl-primary{border-color:var(--tl-brand);background:var(--tl-brand);color:#fff}
+.ws-dialog details input{border:1px solid var(--tl-line);border-radius:8px;color:var(--tl-ink);padding:8px 10px;background:var(--tl-soft);width:100%;margin-top:6px}
 .ws-dialog footer summary{cursor:pointer;font-size:12px;color:var(--tl-muted)}
-.ws-dialog details input{background:var(--tl-soft);width:100%;margin-top:6px;color:var(--tl-ink)}
-@media(max-width:620px){
+.ws-options label{display:flex;align-items:flex-start;gap:8px;padding:6px 4px}
+.ws-options small{display:block;color:var(--tl-muted);font-size:12px}
+@media(max-width:720px){
   .ws-bar{gap:4px;padding:6px}
   .ws-bar nav{order:2;flex-basis:100%}
-  .ws-columns{grid-template-columns:minmax(0,1fr)}
-  .ws-dims{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:4px}
-  .ws-dialog .ws-dims button{padding:6px 3px;justify-content:center;font-size:12px}
-  .ws-list{height:32dvh}
-  .ws-dialog .ws-tools{gap:2px}
-  .ws-dialog footer{padding:8px}
+  .ws-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px}
+}
+@media(max-width:520px){
+  .ws-grid{grid-template-columns:minmax(0,1fr)}
+  .ws-dialog footer{flex-wrap:wrap;padding:12px 14px}
   .ws-dialog button{min-height:36px}
 }
 
-.od .ws-bar .ws-dialog{width:min(625px,95vw);padding:0;border-radius:14px}
-.od .ws-list input[type=checkbox]{min-height:0;width:15px;flex:0 0 15px}
+.od .ws-bar .ws-dialog{width:min(760px,96vw);padding:0;border-radius:12px}
+.od .ws-field input[type=checkbox]{min-height:0;width:15px;flex:0 0 15px}
