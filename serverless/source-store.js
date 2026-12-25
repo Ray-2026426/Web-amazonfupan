@@ -13,7 +13,9 @@ export function sourceStore({base=process.env.SUPABASE_URL,key=process.env.SUPAB
             error.bucketMissing=res.status===404||Number(detail.statusCode)===404||detail.code==='NoSuchBucket';
             throw error;
         }
-        return res.json();
+        const text=await res.text();
+        if(!text)return null;
+        try{return JSON.parse(text)}catch{return text}
     }
     let ready;
     async function check(){
@@ -35,6 +37,49 @@ export function sourceStore({base=process.env.SUPABASE_URL,key=process.env.SUPAB
             headers:{...headers,'Content-Type':type,'x-upsert':'true','cache-control':'no-store'},body:bytes});
         if(!res.ok)throw Error('领星原始归档写入失败 HTTP '+res.status);
     }
+    async function listPage(prefix,offset=0){
+        await (ready??=check());
+        const rows=await send('object/list/'+bucket,'POST',{prefix,limit:1000,offset,sortBy:{column:'name',order:'asc'}});
+        return Array.isArray(rows)?rows:[];
+    }
+    async function listAll(prefix=''){
+        const rows=[];
+        for(let offset=0;;offset+=1000){
+            const page=await listPage(prefix,offset);
+            rows.push(...page);
+            if(page.length<1000)return rows;
+        }
+    }
+    function isFolder(item){
+        return item && item.name && item.id==null && item.metadata==null;
+    }
+    async function walk(prefix=''){
+        const files=[];
+        for(const item of await listAll(prefix)){
+            const path=prefix+item.name;
+            if(isFolder(item))files.push(...await walk(path.endsWith('/')?path:path+'/'));
+            else files.push({path,bytes:Number(item.metadata?.size||0)});
+        }
+        return files;
+    }
+    async function readPath(path){
+        await (ready??=check());
+        return send('object/authenticated/'+bucket+'/'+path);
+    }
+    async function remove(paths){
+        const unique=[...new Set((paths||[]).filter(Boolean))];
+        if(!unique.length)return 0;
+        await (ready??=check());
+        for(let i=0;i<unique.length;i+=100){
+            await send('object/'+bucket,'DELETE',{prefixes:unique.slice(i,i+100)});
+        }
+        return unique.length;
+    }
+    async function keepOnly(source,currency,date,id){
+        const prefix='raw/'+source+'/'+currency+'/'+date+'/';
+        const stale=(await walk(prefix)).filter(file=>!file.path.startsWith(prefix+id+'/')).map(file=>file.path);
+        return remove(stale);
+    }
     async function read(source,currency){
         await (ready??=check());
         const folder='index/'+source+'/'+currency+'/';
@@ -46,5 +91,5 @@ export function sourceStore({base=process.env.SUPABASE_URL,key=process.env.SUPAB
         return {source,date:manifest.date,currency,rows:manifest.rows,
             fields:manifest.fields.map(({path,present,nonempty})=>({path,present,nonempty}))};
     }
-    return {read,put};
+    return {read,put,listAll,walk,readPath,remove,keepOnly};
 }

@@ -174,7 +174,11 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshot/manifest.json data/snapshot/runs 2>/dev/null || true
+          git add data/snapshot/runs/failed-*.json 2>/dev/null || true
+          # 只有云端写入成功才更新已同步日期，避免失败任务把摘要写成最新
+          if [ "${{ job.status }}" = "success" ]; then
+            git add data/snapshot/manifest.json data/snapshot/runs 2>/dev/null || true
+          fi
           if git diff --cached --quiet; then
             echo "摘要没有变化，跳过提交"
             exit 0

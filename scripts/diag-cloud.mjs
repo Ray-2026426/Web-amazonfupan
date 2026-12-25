@@ -129,3 +129,15 @@ if (Array.isArray(invSample)) {
 
 console.log('\n=== 库存快照最新日期 ===');
 console.log(Array.isArray(inv) ? (inv[0]?.date || '（空）') : inv.error);
+
+try {
+    const { sourceStore } = await import('../serverless/source-store.js');
+    const files = await sourceStore().walk('');
+    const bytes = files.reduce((sum, file) => sum + Number(file.bytes || 0), 0);
+    const raw = files.filter((file) => file.path.startsWith('raw/'));
+    console.log('\n=== 原始归档桶 ===');
+    console.log(`文件 ${files.length} 个，约 ${(bytes / 1e6).toFixed(1)} MB，其中原始回包 ${raw.length} 个`);
+} catch (error) {
+    console.log('\n=== 原始归档桶 ===');
+    console.log(String(error.message || error));
+}

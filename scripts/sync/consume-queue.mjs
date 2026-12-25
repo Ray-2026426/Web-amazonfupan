@@ -29,6 +29,18 @@ async function request(path, init = {}) {
     return response.json().catch(() => null);
 }
 
+const staleBefore = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
+const stale = await request(`sync_requests?select=id&status=eq.running&created_at=lt.${staleBefore}`);
+if (Array.isArray(stale) && stale.length) {
+    for (const row of stale) {
+        await request(`sync_requests?id=eq.${row.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'pending', note: '上次执行中断，已重新排队' }),
+        });
+        console.log(`请求 #${row.id} 卡在执行中超过 6 小时，已重新排队`);
+    }
+}
+
 const pending = await request('sync_requests?select=id,dates,status&status=eq.pending&order=created_at.asc&limit=5');
 if (!Array.isArray(pending) || pending.length === 0) {
     console.log('队列为空');
@@ -47,18 +59,30 @@ for (const row of pending) {
 
     // 补数按天比较慢，一次最多 30 天，避免单个请求跑爆工作流时限
     const batch = dates.slice(0, 30);
-    const result = spawnSync(process.execPath, ['scripts/sync/run.mjs', '--dates', batch.join(','), '--upload'], { stdio: 'inherit' });
-    const ok = result.status === 0;
+    let ok = false;
+    let note = null;
+    try {
+        const result = spawnSync(process.execPath, ['scripts/sync/run.mjs', '--dates', batch.join(','), '--upload'], { stdio: 'inherit' });
+        ok = result.status === 0;
+        if (!ok) note = `exit ${result.status}`;
+    } catch (error) {
+        note = String(error.message || error).slice(0, 160);
+    }
     if (!ok) failures += 1;
 
-    await request(`sync_requests?id=eq.${row.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-            status: ok ? 'done' : 'failed',
-            processed_at: new Date().toISOString(),
-            note: ok ? null : `exit ${result.status}`,
-        }),
-    });
+    try {
+        await request(`sync_requests?id=eq.${row.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+                status: ok ? 'done' : 'failed',
+                processed_at: new Date().toISOString(),
+                note: ok ? null : note,
+            }),
+        });
+    } catch (error) {
+        console.error(`请求 #${row.id} 状态回写失败：${String(error.message || error)}`);
+        failures += 1;
+    }
     console.log(`请求 #${row.id} ${ok ? '完成' : '失败'}`);
 }
 

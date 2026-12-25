@@ -1,0 +1,26 @@
+name: 清理领星原始归档
+
+# 同一天重跑会留下多份原始回包。容量顶满后，日数据和库存都写不进去。
+# 这个任务只删重复/过期归档，不改业绩表。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 2 * * *' # 北京时间 10:20，跟在早间同步后面做一次收尾
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 清理重复和过期归档
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: node scripts/sync/cleanup-archives.mjs

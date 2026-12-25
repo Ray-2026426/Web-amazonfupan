@@ -16,6 +16,7 @@
  *   runs/<ts>.json      —— 每次运行的审计日志（调用次数、校验结果、耗时）
  */
 import {sourceArchive,writeFieldBundle} from './source-archive.mjs';
+import {cleanupSourceArchives} from './cleanup-archives.mjs';
 import {productParams,profitParams} from './report-params.mjs';
 import {fetchReportPages,readPatchDay,retryTransient,validateRunMode} from './report-pages.mjs';
 import { fetchByShop, salesCheck, valueOfAmount, orderIdentity } from './sales-checks.mjs';
@@ -450,6 +451,14 @@ async function main() {
     if (!dates.length || dates.length > (PATCH ? 400 : 90)) throw new Error(`同步日期范围必须是 1–${PATCH ? 400 : 90} 天`);
     runContext = { startedAt, range };
     log(`范围 ${range.from} ~ ${range.to}（${dates.length} 天${CLI_DATES.length ? '，按指定日期列表' : ''}），币种 ${CURRENCY}${FIXTURES ? '，离线模式' : ''}${PATCH ? '，补丁模式（只回填运费与成本行）' : ''}`);
+    if (UPLOAD && !FIXTURES && SUPABASE_URL && SUPABASE_KEY) {
+        try {
+            const cleaned = await cleanupSourceArchives();
+            log(`归档清理：删除 ${cleaned.removed} 个旧文件，约 ${(cleaned.removedBytes / 1e6).toFixed(1)} MB`);
+        } catch (error) {
+            if (!error?.bucketMissing) log(`⚠ 归档清理未完成：${String(error.message || error).slice(0, 160)}`);
+        }
+    }
 
     const catalog=FIXTURES?{list:fixtureShops()}:await getClient().call('get_my_sids',null);
     const shops=catalog.list;
@@ -661,19 +670,24 @@ async function main() {
         return { snapshot, report, sizeMB };
     }
 
-    const catalogs=[];
-    for(const archive of archives){
-        const m=await publishArchive(archive);
-        if(WITH_STOCK)catalogs.push(m);
+    const publishArchives = async () => {
+        const catalogs=[];
+        for(const archive of archives){
+            const m=await publishArchive(archive);
+            if(WITH_STOCK)catalogs.push(m);
+        }
+        if(WITH_STOCK){
+            const {inventoryArchive}=await import('./inventory.mjs');
+            const output=writeFieldBundle([...catalogs,inventoryArchive]);
+            log('三表字段目录 '+path.relative(ROOT,output));
+        }
+    };
+    if(FIELDS_ONLY){
+        await publishArchives();
+        return;
     }
-    if(WITH_STOCK){
-        const {inventoryArchive}=await import('./inventory.mjs');
-        const output=writeFieldBundle([...catalogs,inventoryArchive]);
-        log('三表字段目录 '+path.relative(ROOT,output));
-    }
-    if(FIELDS_ONLY)return;
 
-    // 5) 落盘
+    // 5) 落盘。云端上传成功前不改 manifest 日期，避免失败任务把仓库摘要写成“已同步”。
     fs.mkdirSync(OUT_DIR, { recursive: true });
     const runsDir = path.join(OUT_DIR, 'runs');
     fs.mkdirSync(runsDir, { recursive: true });
@@ -702,6 +716,28 @@ async function main() {
 
     fs.writeFileSync(latestFile, JSON.stringify(mergedSnapshot));
     const mergedSizeMB = (fs.statSync(latestFile).size / 1024 / 1024).toFixed(2);
+    log(`已写入 ${path.relative(ROOT, latestFile)}（累加后 ${mergedSizeMB} MB，共 ${dailyAll.length} 行）`);
+
+    // 6) 先写入看板真正读取的日表，再归档原始回包。归档失败不应挡住已校验的业绩。
+    if (UPLOAD) {
+        await uploadToSupabase({
+            dailyRows: allRows,
+            currency: CURRENCY,
+            startedAt,
+            range,
+            dates,
+            report,
+        });
+        // 每日对账结果单独落库，数据质量页据此标出「与领星差异过大」的日期
+        await postgrest('sales_checks', audits, 'date,currency')
+            .catch(() => log('⚠ 销售额跨表对账未保存，请检查 sales_checks 表及写入权限'));
+        await saveDailyChecks(reconciliations).catch((error) => log(`⚠ 对账结果写入失败：${String(error.message || error)}`));
+        await saveProductLinks(productLinks);
+        try { await publishArchives(); }
+        catch (error) { log(`⚠ 原始归档未完成：${String(error.message || error).slice(0, 160)}`); }
+    } else {
+        await publishArchives();
+    }
 
     const manifestFile = path.join(OUT_DIR, 'manifest.json');
     const manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, 'utf8')) : { dates: [] };
@@ -726,26 +762,7 @@ async function main() {
         path.join(runsDir, `${startedAt.replace(/[:.]/g, '-')}.json`),
         JSON.stringify({ ...manifest.lastRun, range, currency: CURRENCY, report }, null, 2)
     );
-
-    log(`已写入 ${path.relative(ROOT, latestFile)}（累加后 ${mergedSizeMB} MB，共 ${dailyAll.length} 行）`);
     log(`已写入 ${path.relative(ROOT, manifestFile)}（已同步日期 ${manifest.dates.length} 天）`);
-
-    // 6) 可选：上传数据库（云端定时任务用这个路径读数据）
-    if (UPLOAD) {
-        await uploadToSupabase({
-            dailyRows: allRows,
-            currency: CURRENCY,
-            startedAt,
-            range,
-            dates,
-            report,
-        });
-        // 每日对账结果单独落库，数据质量页据此标出「与领星差异过大」的日期
-        await postgrest('sales_checks', audits, 'date,currency')
-            .catch(() => log('⚠ 销售额跨表对账未保存，请检查 sales_checks 表及写入权限'));
-        await saveDailyChecks(reconciliations).catch((error) => log(`⚠ 对账结果写入失败：${String(error.message || error)}`));
-        await saveProductLinks(productLinks);
-    }
 
     return { snapshot: mergedSnapshot, report };
 }

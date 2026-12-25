@@ -141,7 +141,7 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
     const dir=mkdtempSync(join(tmpdir(),'telos-sync-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     for(const f of ['shared/field-mapping.mjs','shared/source-fields.mjs','shared/asin.mjs','serverless/source-store.js',
-        'scripts/lingxing-client.mjs',...['run','report-pages','report-params','sales-checks','mapper','source-archive','inventory','stock-identity'].map(n=>'scripts/sync/'+n+'.mjs')]){
+        'scripts/lingxing-client.mjs',...['run','report-pages','report-params','sales-checks','mapper','source-archive','inventory','stock-identity','cleanup-archives'].map(n=>'scripts/sync/'+n+'.mjs')]){
         mkdirSync(dirname(join(dir,f)),{recursive:true});copyFileSync(new URL('../../'+f,import.meta.url),join(dir,f));
     }
     writeFileSync(join(dir,'package.json'),'{"type":"module"}');
@@ -170,10 +170,12 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
             }
             if(process.argv.includes('--fields-only'))throw Error('本地字段采集不得访问云数据库或存储');
             if(url.startsWith('https://mock.local/storage/v1/bucket/'))return Response.json({id:'telos-lingxing',public:false});
+            if(url.includes('/storage/v1/object/list/'))return Response.json([]);
+            if(url.includes('/storage/v1/object/telos-lingxing')&&opts.method==='DELETE')return Response.json([]);
             if(url.includes('/object/telos-lingxing/index/inv/')){
                 published=true;writeFileSync('inventory-manifest.json',opts.body);return Response.json({});
             }
-            if(url.includes('/object/telos-lingxing/raw/'))return Response.json({});
+            if(url.includes('/object/telos-lingxing/raw/')||url.includes('/object/telos-lingxing/index/'))return Response.json({});
             if(url.startsWith('https://mock.local/rest/v1/fact_inventory')){
                 if(opts.method==='DELETE'&&!published)throw Error('先写后归档');
                 return Response.json([]);
@@ -220,4 +222,39 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
     assert.equal(fields.pp.rows,2);
     assert.ok(fields.inv.fields.some(f=>f.path==='unknown_inv[].v'&&f.nonempty===1));
     assert.deepEqual(JSON.parse(readFileSync(join(dir,'data','snapshot','latest.json'))),snapshot);
+});
+
+test('同一天只保留当前归档，过期日期和失败重跑留下的副本会被清掉',async()=>{
+    const files=new Map([
+        ['index/pp/USD/2026-12-10.json',{source:'pp',currency:'USD',date:'2026-12-10',parts:[{name:'raw/pp/USD/2026-12-10/oldkeep/0.gzpart'}]}],
+        ['index/pp/USD/2026-12-24.json',{source:'pp',currency:'USD',date:'2026-12-24',parts:[{name:'raw/pp/USD/2026-12-24/keep/0.gzpart'}]}],
+        ['raw/pp/USD/2026-12-24/keep/0.gzpart',null],
+        ['raw/pp/USD/2026-12-24/orphan/0.gzpart',null],
+        ['raw/pp/USD/2026-12-10/oldkeep/0.gzpart',null],
+    ]);
+    const store={
+        walk:async()=>[...files.keys()].map(path=>({path,bytes:10})),
+        readPath:async path=>files.get(path),
+        remove:async paths=>{for(const path of paths)files.delete(path);return paths.length},
+    };
+    const {cleanupSourceArchives}=await import('./cleanup-archives.mjs');
+    const result=await cleanupSourceArchives({store,keepDays:7,now:new Date('2026-12-25T00:00:00Z')});
+    assert.equal(result.removed,3);
+    assert.deepEqual([...files.keys()].sort(),[
+        'index/pp/USD/2026-12-24.json',
+        'raw/pp/USD/2026-12-24/keep/0.gzpart',
+    ]);
+});
+
+test('发布新归档后会删掉同一天的旧副本',async t=>{
+    const dir=mkdtempSync(join(tmpdir(),'telos-keep-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    const kept=[];
+    const archive=sourceArchive('pp','2026-12-12','USD',{dir,store:{
+        put:async()=>{},
+        keepOnly:async(source,currency,date,id)=>kept.push([source,currency,date,id]),
+    }});
+    archive.append('1',{list:[{amount:1}]});
+    const meta=await archive.publish();
+    assert.deepEqual(kept,[['pp','USD','2026-12-12',meta.id]]);
 });

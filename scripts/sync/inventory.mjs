@@ -7,6 +7,7 @@
  */
 import {inventoryIdentity,distinctInventory} from './stock-identity.mjs';
 import {sourceArchive} from './source-archive.mjs';
+import {cleanupSourceArchives} from './cleanup-archives.mjs';
 import {stockParams} from './report-params.mjs';
 import { createClient, getFieldClient } from '../lingxing-client.mjs';
 
@@ -94,6 +95,14 @@ const active = shops.filter((shop) => !Number(shop.is_concept));
 if(!active.length || new Set(active.map(s=>String(s.id))).size!==active.length)throw Error('店铺范围无效，保留原库存');
 extended=FIELDS_ONLY||await checkInventorySchema();
 console.log(`日期 ${DATE}，店铺 ${active.length} 个`);
+if(!FIELDS_ONLY && BASE && KEY){
+    try{
+        const cleaned=await cleanupSourceArchives();
+        console.log(`归档清理：删除 ${cleaned.removed} 个旧文件，约 ${(cleaned.removedBytes/1e6).toFixed(1)} MB`);
+    }catch(error){
+        if(!error?.bucketMissing)console.log(`⚠ 归档清理未完成：${String(error.message||error).slice(0,160)}`);
+    }
+}
 
 const rawSource=sourceArchive('inv',DATE,process.env.LINGXING_CURRENCY||'USD',{upload:!FIELDS_ONLY});
 const rows = [];

@@ -76,6 +76,8 @@ export function sourceArchive(source,date,currency,{dir=root,upload=false,store}
         fs.writeFileSync(path.join(folder,'manifest.json'),json,{mode:0o600});
         // Commit the pointer last. Partial writes never replace a valid index.
         if(dest)await dest.put('index/'+source+'/'+currency+'/'+date+'.json',json,'application/json');
+        // Each run writes a new UUID folder. Drop older copies of the same day so retries cannot fill the bucket.
+        if(dest&&typeof dest.keepOnly==='function')await dest.keepOnly(source,currency,date,id);
         return meta;
     }
     return {append,publish};
