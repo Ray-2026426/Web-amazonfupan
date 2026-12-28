@@ -1,3 +1,4 @@
+import { archivedRows } from '../serverless/inventory-archive.js';
 import { respond, fetchTable } from '../serverless/supabase.js';
 
 /**
@@ -25,6 +26,15 @@ export default function handler(req, res) {
       date: `eq.${date}`,
       order: 'sid.asc,msku.asc,asin.asc,fnsku.asc',
     }, size, {offset, onTotal:value=>{ total=value; }});
+    if (!rows.length && !total && url.searchParams.has('date')) {
+      const snapshot = await archivedRows(date);
+      if (snapshot) {
+        const page = snapshot.slice(offset,offset+size);
+        const next = offset+page.length;
+        return res.status(200).json({ date, count:page.length, total:snapshot.length, rows:page,
+          nextOffset:next<snapshot.length ? next : null });
+      }
+    }
     if (rows.some(r=>r.expected_rows!=null && total!=null && Number(r.expected_rows)!==total)) {
       return res.status(503).json({message:'库存快照尚未写完，保留上次完整结果'});
     }

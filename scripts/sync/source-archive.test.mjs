@@ -140,8 +140,8 @@ test('私有桶首次建立需复查权限；传输失败不得发布成功目�
 test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返回及未来列，库存归档先于替换',t=>{
     const dir=mkdtempSync(join(tmpdir(),'telos-sync-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
-    for(const f of ['shared/field-mapping.mjs','shared/source-fields.mjs','shared/asin.mjs','serverless/source-store.js',
-        'scripts/lingxing-client.mjs',...['run','report-pages','retry-transient','report-params','sales-checks','mapper','source-archive','inventory','stock-identity','cleanup-archives'].map(n=>'scripts/sync/'+n+'.mjs')]){
+    for(const f of ['shared/field-mapping.mjs','shared/source-fields.mjs','shared/asin.mjs','serverless/source-store.js','serverless/supabase.js','serverless/inventory-archive.js',
+        'scripts/lingxing-client.mjs',...['run','report-pages','retry-transient','report-params','sales-checks','mapper','source-archive','inventory','inventory-retention','stock-identity','cleanup-archives'].map(n=>'scripts/sync/'+n+'.mjs')]){
         mkdirSync(dirname(join(dir,f)),{recursive:true});copyFileSync(new URL('../../'+f,import.meta.url),join(dir,f));
     }
     writeFileSync(join(dir,'package.json'),'{"type":"module"}');
@@ -157,6 +157,7 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
             get_fba_stock_list:{total:1,list:[stock]}
         };
         let published=false,initializations=0;
+        Date.now=()=>Date.parse('2026-12-13T10:00:00Z');
         globalThis.setTimeout=fn=>queueMicrotask(fn);
         globalThis.fetch=async (url,opts={})=>{
             if(url==='https://mock.local/mcp'){
@@ -183,6 +184,7 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
             if(url.includes('/object/telos-lingxing/raw/')||url.includes('/object/telos-lingxing/index/'))return Response.json({});
             if(url.startsWith('https://mock.local/rest/v1/fact_inventory')){
                 if(opts.method==='DELETE'&&!published)throw Error('先写后归档');
+                if(url.includes('date=eq.'))return Response.json([{date:'2026-12-12'}],{headers:{'content-range':'0-0/1'}});
                 return Response.json([]);
             }
             throw Error('非预期接口');
@@ -278,4 +280,75 @@ test('发布新归档后会删掉同一天的旧副本',async t=>{
     archive.append('1',{list:[{amount:1}]});
     const meta=await archive.publish();
     assert.deepEqual(kept,[['pp','USD','2026-12-12',meta.id]]);
+});
+test('库存按原日期从私有归档读取，校验分片、店铺总数、日期，未鉴权不访问存储',async t=>{
+    const {restoreInventory} = await import('../../serverless/inventory-archive.js');
+    const {default:inventory} = await import('../../api/inventory.js');
+    const dir=mkdtempSync(join(tmpdir(),'telos-restore-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    const date='2026-12-22',files=new Map();
+    const a=sourceArchive('inv',date,'USD',{dir,store:{put:async(k,v)=>files.set(k,v)}});
+    const items=Array.from({length:1001},(_,i)=>({seller_sku:'M'+i,asin:'A'+i,fnsku:'F'+i,
+        seller_name:'店铺',afn_fulfillable_quantity:3,private_comment:'not-for-client'}));
+    for(let i=0;i<items.length;i+=200)a.append('5',{total:items.length,list:items.slice(i,i+200)});
+    const manifest=await a.publish();
+    const part=files.get(manifest.parts[0].name);
+    const half=Math.floor(part.length/2);
+    manifest.parts=[part.subarray(0,half),part.subarray(half)].map((bytes,i)=>{
+        const name=manifest.parts[0].name.replace('0.gzpart',i+'.gzpart');
+        files.set(name,bytes);
+        return {name,bytes:bytes.length};
+    });
+    const store={readPath:async()=>manifest,readPart:async name=>files.get(name)};
+    const rows=await restoreInventory(date,'USD',store);
+    assert.equal(rows.length,1001);
+    assert.equal(rows[0].fulfillable,3);
+    assert.equal(rows[0].date,date);
+    assert.doesNotMatch(JSON.stringify(rows),/not-for-client/);
+    await assert.rejects(restoreInventory('2026-12-23','USD',store));
+    await assert.rejects(restoreInventory(date,'USD',{...store,readPart:async()=>Buffer.alloc(0)}));
+    for(const patch of [{pages:1},{rows:1},{parts:[{name:'../other',bytes:8}]}]){
+        await assert.rejects(restoreInventory(date,'USD',{...store,readPath:async()=>({...manifest,...patch})}));
+    }
+    const old=globalThis.fetch,env={...process.env};
+    t.after(()=>{globalThis.fetch=old;process.env=env});
+    process.env={...env,DASHBOARD_READ_TOKEN:'test-only-read-secret-123456789',SUPABASE_URL:'https://mock.local',SUPABASE_SECRET_KEY:'test-only'};
+    let calls=0,reads=0;
+    globalThis.fetch=async url=>{
+        calls++;
+        if(url.includes('/rest/v1/fact_inventory'))return Response.json([],{headers:{'content-range':'*/0'}});
+        if(url.endsWith('/bucket/telos-lingxing'))return Response.json({id:'telos-lingxing',public:false});
+        const name=url.split('/authenticated/telos-lingxing/')[1];
+        if(name==='index/inv/USD/'+date+'.json')return Response.json(manifest);
+        if(files.has(name)){reads++;return new Response(files.get(name))}
+        return Response.json({statusCode:'404',error:'not_found'},{status:400});
+    };
+    const query=async (day,offset=0,auth=true)=>{
+        const res={setHeader(){},status(n){this.code=n;return this},json(b){this.body=b}};
+        await inventory({method:'GET',url:'/api/inventory?date='+day+'&offset='+offset,
+            headers:auth?{authorization:'Bearer '+process.env.DASHBOARD_READ_TOKEN}:{}},res);
+        return res;
+    };
+    assert.equal((await query(date,0,false)).code,401);assert.equal(calls,0);
+    const first=await query(date),last=await query(date,1000);
+    assert.equal(first.code,200);assert.equal(first.body.nextOffset,1000);assert.equal(last.body.rows.length,1);
+    assert.equal(last.body.nextOffset,null);assert.equal(last.body.total,1001);assert.equal(reads,2);
+    assert.equal((await query('2026-12-26')).body.rows.length,0);
+});
+test('库存精简仅移除验证过的旧日，拒绝缺少归档、数量差异和当天未写齐',async()=>{
+    const {verifySnapshot,compactPrevious} = await import('./inventory-retention.mjs');
+    const row={date:'2026-12-22',sid:'3',msku:'m',asin:'A',fnsku:'F',fulfillable:5};
+    assert.equal(verifySnapshot([row],[row]),1);
+    for(const archive of [null,[],[{...row,msku:'x'}],[{...row,fulfillable:6}],[{...row,date:'2026-12-23'}]]){
+        assert.throws(()=>verifySnapshot([row],archive));
+    }
+    const removed=[];
+    const opts={latest:'2026-12-23',expected:5,count:async()=>4,previous:async()=>row.date,
+        check:async()=>1,remove:async d=>removed.push(d)};
+    await assert.rejects(compactPrevious(opts));
+    await assert.rejects(compactPrevious({...opts,count:async()=>5,check:async()=>{throw Error('缺页')}}));
+    await assert.rejects(compactPrevious({...opts,count:async()=>5,previous:async()=>opts.latest}));
+    assert.deepEqual(removed,[]);
+    await compactPrevious({...opts,count:async()=>5});
+    assert.deepEqual(removed,['2026-12-22']);
 });

@@ -10,7 +10,8 @@ export function sourceStore({base=process.env.SUPABASE_URL,key=process.env.SUPAB
         if(!res.ok){
             const detail=await res.json().catch(()=>({}));
             const error=new Error('领星字段归档读取失败 HTTP '+res.status);
-            error.bucketMissing=res.status===404||Number(detail.statusCode)===404||detail.code==='NoSuchBucket';
+            error.notFound=res.status===404||Number(detail.statusCode)===404||detail.error==='not_found';
+            error.bucketMissing=error.notFound||detail.code==='NoSuchBucket';
             throw error;
         }
         const text=await res.text();
@@ -91,5 +92,11 @@ export function sourceStore({base=process.env.SUPABASE_URL,key=process.env.SUPAB
         return {source,date:manifest.date,currency,rows:manifest.rows,
             fields:manifest.fields.map(({path,present,nonempty})=>({path,present,nonempty}))};
     }
-    return {read,put,listAll,walk,readPath,remove,keepOnly};
+    async function readPart(path){
+        await (ready??=check());
+        const res=await request(url+'object/authenticated/'+bucket+'/'+path,{headers});
+        if(!res.ok)throw Error('库存归档分片不可读 HTTP '+res.status);
+        return Buffer.from(await res.arrayBuffer());
+    }
+    return {read,put,listAll,walk,readPath,readPart,remove,keepOnly};
 }

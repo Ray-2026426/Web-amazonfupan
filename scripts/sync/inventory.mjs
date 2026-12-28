@@ -5,9 +5,10 @@
  * 每天跑一次，按「日期 + 店铺 + MSKU + ASIN + FNSKU」存一行，字段直接对齐领星库存报表：
  *   可售 / 预留 / 在途(已发/收货中/处理中) / 不可售 / 在库合计 / 可售天数 / 售罄率 / 总成本 / 图片
  */
-import {inventoryIdentity,distinctInventory,inventoryOnHand} from './stock-identity.mjs';
+import {inventoryRow,distinctInventory} from './stock-identity.mjs';
 import {sourceArchive} from './source-archive.mjs';
 import {cleanupSourceArchives} from './cleanup-archives.mjs';
+import {checkArchive,compactPrevious} from './inventory-retention.mjs';
 import {stockParams} from './report-params.mjs';
 import { createClient, getFieldClient } from '../lingxing-client.mjs';
 
@@ -18,12 +19,11 @@ const FIELDS_ONLY=process.argv.includes('--fields-only');
 if(FIELDS_ONLY && process.argv.includes('--upload'))throw Error('字段采集仅写本地，不能指定上传');
 const DATE = DAY || new Date(Date.now() - (FIELDS_ONLY?0:86400000)).toISOString().slice(0, 10);
 const PAGE = 200;
-
-const num = (value) => {
-    const n = Number(String(value ?? '').replace(/,/g, ''));
-    return Number.isFinite(n) ? n : 0;
-};
-const text = (value) => (value === null || value === undefined ? null : String(value).slice(0, 500));
+// 领星 FBA 库存接口只返回当前库存。历史日期只能回读当日已留存的原始包。
+if (!FIELDS_ONLY && DAY && DAY!==new Date(Date.now()-86400000).toISOString().slice(0,10)) {
+    await checkArchive(DAY);
+    process.exit(0);
+}
 
 function headers() {
     return {
@@ -64,14 +64,13 @@ async function insertBatch(rows) {
     throw new Error(`写入失败 HTTP ${response.status}: ${detail}`);
 }
 
-async function clearDate() {
-    const response = await fetch(`${BASE}/rest/v1/fact_inventory?date=eq.${DATE}`, { method: 'DELETE', headers: headers() });
+async function clearDate(date) {
+    const response = await fetch(`${BASE}/rest/v1/fact_inventory?date=eq.${date}`, { method: 'DELETE', headers: headers() });
     if (!response.ok) throw new Error(`清理旧数据失败 HTTP ${response.status}`);
 }
 
 const client = FIELDS_ONLY ? getFieldClient() : createClient({ intervalMs: 1300, verbose: true });
 
-import {inventorySnapshotFields} from '../../shared/source-fields.mjs';
 
 /** 领星库存接口偶发 code=500 内部错误：退避重试 3 次 */
 async function fetchStockPage(params, attempt = 1) {
@@ -118,33 +117,9 @@ for (const shop of active) {
         if (total === null) total = Number(data?.total);
         if (!Array.isArray(data?.list) || !Number.isSafeInteger(total) || total<0 || Number(data.total)!==total ||
             (!list.length && offset<total) || offset+list.length>total) throw Error('店铺 '+sid+' 库存分页不完整，保留原快照');
-        rawSource.append(sid,data);
+        rawSource.append(sid,{...data,snapshotShop:{name:shop.name,country:shop.country}});
         for (const item of list) {
-            rows.push({
-                date: DATE,
-                sid,
-                asin: text(item.asin),
-                ...inventoryIdentity(item,shop),
-                fnsku: text(item.fnsku),
-                product_name: text(item.product_name || item.name),
-                shop_name: text(item.seller_name || shop.name),
-                parent_asin: text(item.parent_asin_real || (Array.isArray(item.parent_asin_arr) ? item.parent_asin_arr[0] : null)),
-                fulfillable: num(item.afn_fulfillable_quantity),
-                reserved: num(item.afn_reserved_quantity),
-                inbound_shipped: num(item.afn_inbound_shipped_quantity),
-                inbound_receiving: num(item.afn_inbound_receiving_quantity),
-                inbound_working: num(item.afn_inbound_working_quantity),
-                researching: num(item.afn_researching_quantity),
-                unsellable: num(item.afn_unsellable_quantity),
-                total_onhand: inventoryOnHand(item),
-                days_of_supply: num(item.historical_days_of_supply),
-                sell_through: num(item.sell_through),
-                health: text(item.fba_inventory_level_health_status || item.warn_status_name),
-                unit_cost: num(item.cg_price ?? item.quantity_price),
-                total_cost: num(item.total_cost ?? item.total_amount),
-                pic_url: text(item.pic_url || item.small_image_url),
-                age_raw: inventorySnapshotFields(item),
-            });
+            rows.push(inventoryRow(DATE,sid,item,shop));
         }
         offset += list.length;
     }
@@ -166,18 +141,11 @@ if(FIELDS_ONLY){
 }else await publishInventory();
 
 async function publishInventory(){
-    await clearDate();
+    await clearDate(DATE);
     for (let i = 0; i < uniqueRows.length; i += 500) {
         await insertBatch(uniqueRows.slice(i, i + 500));
     }
     console.log(`已写入 fact_inventory：${uniqueRows.length} 行（${DATE}）`);
 
-    // 只保留最近 7 天库存快照，避免历史快照把免费数据库撑满
-    const keepAfter = new Date(Date.parse(`${DATE}T00:00:00Z`) - 6 * 86400000).toISOString().slice(0, 10);
-    const pruneRes = await fetch(`${BASE}/rest/v1/fact_inventory?date=lt.${keepAfter}`, { method: 'DELETE', headers: headers() });
-    if (pruneRes.ok) {
-        console.log(`已清理 ${keepAfter} 之前的旧库存快照`);
-    } else {
-        console.log(`⚠ 旧库存快照清理失败 HTTP ${pruneRes.status}（不影响本次写入）`);
-    }
+    await compactPrevious({latest:DATE,expected:uniqueRows.length,remove:clearDate});
 }
