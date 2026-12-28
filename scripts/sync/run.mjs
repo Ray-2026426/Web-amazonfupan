@@ -133,15 +133,28 @@ const orderProfitParams = date => profitParams(date,CURRENCY);
  * 大促日单日行数可能超过领星单次可翻页上限（实测出现 1000/1410 分页不完整），
  * 这时退回「逐店铺」查询：每个店铺行数少，能完整取回。
  */
-async function fetchOrderProfit(date, shops, archive) {
+async function fetchOrderProfit(date, shops, archive, allowReconnect = false) {
+    // 跨天切回订单利润时，旧会话可能持续缺少 total。只对该异常重建一次会话，
+    // 从第一页重取本次查询，失败尝试的原始页不参与归档、汇总或写入。
+    async function readProfit(params) {
+        try {
+            return await fetchPaged('query_order_profit_list', params);
+        } catch (error) {
+            if (!allowReconnect || !String(error.message).includes('分页不完整：总行数缺失或无效')) throw error;
+            allowReconnect = false;
+            log(date+' 订单利润缺少分页总数，重新建立领星会话后重取');
+            client = null;
+            return fetchPaged('query_order_profit_list', params);
+        }
+    }
     const byShop=()=>fetchByShop(shops,async sid=>{
-        const result=await fetchPaged('query_order_profit_list',{...orderProfitParams(date),sids:sid});
+        const result=await readProfit({...orderProfitParams(date),sids:sid});
         keepPages(archive,sid,result);
         return result;
     });
     if(SHOP_LIMIT>0)return byShop();
     try {
-        const result=await fetchPaged('query_order_profit_list', orderProfitParams(date));
+        const result=await readProfit(orderProfitParams(date));
         const ambiguous=result.list.some(row=>{
             const identity=orderIdentity(row);
             return (!identity.sid||identity.asinCount>1)&&(hasMeaningfulCost(row)||abs(row.shared_fba_international_inbound_fee)>0.005);
@@ -496,7 +509,7 @@ async function main() {
             op = readFixture(date, 'order-profit-msku.json') || { list: [] };
             keepPages(profit,null,op);
         } else {
-            op = await fetchOrderProfit(date, usedShops,profit);
+            op = await fetchOrderProfit(date, usedShops, profit, !FIELDS_ONLY && date !== dates[0]);
         }
         const costMap = mergeOrderProfit(op.list);
         for (const [key, value] of extractProductLinks(op.list)) productLinks.set(key, value);

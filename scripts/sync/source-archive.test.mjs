@@ -161,7 +161,12 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
         globalThis.fetch=async (url,opts={})=>{
             if(url==='https://mock.local/mcp'){
                 const req=JSON.parse(opts.body),d=data[req.params?.arguments?.toolId]||{};
-                if(req.method==='initialize'&&++initializations>1)throw Error('重复鉴权');
+                const mode=process.env.MOCK_DAY_MODE;
+                if(req.method==='initialize'&&++initializations>(mode?2:1))throw Error('重复鉴权');
+                if(mode && req.params?.name==='action' && req.params.arguments.toolId==='query_order_profit_list'
+                    && req.params.arguments.params.start_date==='2026-12-14' && (initializations===1||mode==='permanent')){
+                    return Response.json({result:{content:[{type:'text',text:JSON.stringify({code:1,data:{list:[]}})}]}});
+                }
                 if(req.params?.name==='action'&&req.params.arguments.toolId==='query_product_performance_asin_lists'
                    && req.params.arguments.params?.query_order_profit!==true)throw Error('遗漏订单利润可选列');
                 if(req.params?.name==='action'&&req.params.arguments.toolId==='get_fba_stock_list'
@@ -222,6 +227,22 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
     assert.equal(fields.pp.rows,2);
     assert.ok(fields.inv.fields.some(f=>f.path==='unknown_inv[].v'&&f.nonempty===1));
     assert.deepEqual(JSON.parse(readFileSync(join(dir,'data','snapshot','latest.json'))),snapshot);
+    // 第二天旧会话持续返回缺少总数的利润页。新会话可恢复时不漏日，否则不得发布半份。
+    for(const mode of ['recover','permanent']){
+        const out=join(dir,mode);
+        const env={...process.env,SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',LINGXING_MCP_URL:'https://mock.local/mcp',
+            LINGXING_MCP_KEY:'fake',LINGXING_CURRENCY:'USD',MOCK_DAY_MODE:mode};
+        const p=spawnSync(process.execPath,['--import','./mock.mjs','scripts/sync/run.mjs','--dates',
+            '2026-12-13,2026-12-14','--out',out],{cwd:dir,env,encoding:'utf8',timeout:20000,windowsHide:true});
+        if(mode==='recover'){
+            assert.equal(p.status,0,p.stderr+' '+p.stdout);
+            assert.deepEqual(JSON.parse(readFileSync(join(out,'manifest.json'))).dates,['2026-12-13','2026-12-14']);
+        }else{
+            assert.notEqual(p.status,0);
+            assert.match(p.stderr,/分页不完整/);
+            assert.throws(()=>readFileSync(join(out,'manifest.json')),{code:'ENOENT'});
+        }
+    }
 });
 
 test('同一天只保留当前归档，过期日期和失败重跑留下的副本会被清掉',async()=>{
