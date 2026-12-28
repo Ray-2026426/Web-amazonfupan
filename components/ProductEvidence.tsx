@@ -1,6 +1,7 @@
 import React,{useMemo,useState} from 'react';
 import {Save,Copy} from 'lucide-react';
 import {amount,percent,tone} from './ContributionBoard';
+import {cashExact} from './DeskCharts';
 import {profitDrivers,orderBridge,substitute} from '../utils/contribution';
 import type {Contribution} from '../utils/contribution';
 import {windows} from '../utils/signals';
@@ -13,6 +14,8 @@ import type {InventoryRow,RefundRow,ReviewRow,SearchTermRow,ProcessDay} from '..
 export type EvidenceProps={viewQuery?:string;initialTab?:string;metric?:Contribution;compareLabels?:string[];onSave?:()=>void;source:string;corrected:boolean;p:Diagnosis;inventory:InventoryRow[];refunds:RefundRow[];reviews:ReviewRow[];terms:SearchTermRow[];
     start:string;end:string;version:string;stockDate?:string;days?:ProcessDay[]};
 const signed=(n:number)=>amount(n,'gross_profit',true);
+const spendText=(n:number|null)=>amount(n,'ad_spend');
+const signedSpend=(n:number)=>amount(n,'ad_spend',true);
 const ratio=(a:number,b:number)=>b>0&&Number.isFinite(a)?a/b:null;
 const num=(v:number)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:2});
 function Effects({rows}:{rows:{name:string;amount:number}[]}){
@@ -65,14 +68,14 @@ function Ads({p,terms,start,end}:EvidenceProps){
         {Object.entries(b.channels).map(([k,[spend,revenue]])=>{
             const complete=(rows:typeof p.currentRows)=>rows.length>0&&rows.every(r=>[k+'_spend',k+'_sales'].every(f=>!r.missing_fields?.includes(f)&&Number.isFinite(r[f])));
             const available=complete(p.currentRows);
-            return <tr key={k}><td>{k.toUpperCase()}</td><td>{available?amount(spend):'—'}</td>
-            <td>{available&&comparable&&complete(p.previousRows)?signed(spend-a.channels[k][0]):'—'}</td>
-            <td>{available?amount(revenue):'—'}</td><td>{available?percent(ratio(spend,revenue)):'—'}</td></tr>
+            return <tr key={k}><td>{k.toUpperCase()}</td><td>{available?spendText(spend):'—'}</td>
+            <td>{available&&comparable&&complete(p.previousRows)?signedSpend(spend-a.channels[k][0]):'—'}</td>
+            <td>{available?amount(revenue,'sales_amount'):'—'}</td><td>{available?percent(ratio(spend,revenue)):'—'}</td></tr>
         })}</tbody></table></div>
         <h3>搜索词 · 本地报表</h3>
-        {!!matched.length&&<small>严格匹配 {matched.length} 行 · 花费 {amount(matched.reduce((v,t)=>v+t.spend,0))} · 其余 {terms.length-matched.length} 行未计入本商品</small>}
+        {!!matched.length&&<small>严格匹配 {matched.length} 行 · 花费 {spendText(matched.reduce((v,t)=>v+t.spend,0))} · 其余 {terms.length-matched.length} 行未计入本商品</small>}
         {!matched.length?<small>{terms.length?'缺少可匹配的日期、站点店铺、推广 ASIN 或币种。':'当前范围没有匹配的本地样本。可到专题分析按商品和日期读取领星搜索词。'}</small>:
-        <div className="od-scroll"><table><thead><tr><th>搜索词 / 活动</th><th>投放 / 匹配</th><th>广告位</th><th>花费</th><th>点击</th><th>广告单</th></tr></thead><tbody>{matched.map((t,i)=><tr key={i}><td>{t.search_term}<small>{t.date} · {t.campaign_name} / {t.ad_group_name}</small></td><td>{t.targeting} / {t.match_type}</td><td>{t.placement||'—'}</td><td>{amount(t.spend)}</td><td>{num(t.clicks)}</td><td>{num(t.ad_orders)}</td></tr>)}</tbody></table></div>}
+        <div className="od-scroll"><table><thead><tr><th>搜索词 / 活动</th><th>投放 / 匹配</th><th>广告位</th><th>花费</th><th>点击</th><th>广告单</th></tr></thead><tbody>{matched.map((t,i)=><tr key={i}><td>{t.search_term}<small>{t.date} · {t.campaign_name} / {t.ad_group_name}</small></td><td>{t.targeting} / {t.match_type}</td><td>{t.placement||'—'}</td><td>{spendText(t.spend)}</td><td>{num(t.clicks)}</td><td>{num(t.ad_orders)}</td></tr>)}</tbody></table></div>}
     </div>;
 }
 
@@ -92,14 +95,14 @@ function Supply({p,inventory,stockDate,end,history,journal}:EvidenceProps&{histo
                 {cover!=null&&journal.lead>0&&<p>补货周期 {journal.lead} 天 · {cover<journal.lead?'需复核供给':'库存覆盖补货周期'}</p>}</div>;
         })}
         {rows.length>0&&<><h3>独立库存快照 · {stockDate||'日期待核'}</h3><div className="od-scroll"><table><thead><tr><th>仓 / MSKU / FNSKU</th><th>可售</th><th>已发在途</th><th>接收中</th><th>超 180 天成本</th></tr></thead><tbody>
-          {rows.map((v,i)=><tr key={i}><td>{v.warehouse||'—'}<small>{v.msku} / {v.fnsku}</small></td><td>{num(v.fba_sellable_qty)}</td><td>{num(v.fba_inbound_shipped_qty)}</td><td>{num(v.fba_inbound_receiving_qty)}</td><td>{amount(v.age_181_270_cost+v.age_271_330_cost+v.age_331_365_cost+v.age_365_plus_cost)}</td></tr>)}</tbody></table></div></>}
+          {rows.map((v,i)=><tr key={i}><td>{v.warehouse||'—'}<small>{v.msku} / {v.fnsku}</small></td><td>{num(v.fba_sellable_qty)}</td><td>{num(v.fba_inbound_shipped_qty)}</td><td>{num(v.fba_inbound_receiving_qty)}</td><td>{spendText(v.age_181_270_cost+v.age_271_330_cost+v.age_331_365_cost+v.age_365_plus_cost)}</td></tr>)}</tbody></table></div></>}
         <small>缺少到仓日或共享池总需求时不计算精确补货量。断货期间的实际销量可能低估需求。</small>
     </div>;
 }
 function Voice({p,refunds,reviews,start,end}:EvidenceProps){
     const {items,reasons,reviews:comments}=experience(p.row,refunds,reviews,start,end);
     return <div className="cx-detail"><h3>退款与体验</h3>
-        <p>退款金额 {amount(p.now.refunds)} · 占销售额 {percent(p.refund)}</p>
+        <p>退款金额 {spendText(p.now.refunds)} · 占销售额 {percent(p.refund)}</p>
         <small>本地导入 · 同站点 ASIN · 按退货发生日和评论日筛选，可能跨店。未关联原订单，暂不计算批次退货率。</small>
         <h3>退货原因 · {items.length} 条记录</h3>
         {reasons.map(([k,v])=><div key={k} className="od-between"><span>{k}</span><b>{v} 件</b></div>)}
@@ -163,7 +166,7 @@ export default function ProductEvidence(props:EvidenceProps){
             <div className="cx-spot"><small>本期毛利 · 序时应达 {amount(g?.plan)} · 达成 {percent(g?.rate)} · 差额 {signed(g?.gap)}</small>
             <h2>{amount(g?g.actual:n.profit)}</h2>
             <div className="cx-bridge">{[g?.prior,g?.annualChange].map((c,i)=><span key={i}>{props.compareLabels?.[i]} <b className={tone(c?.delta)}>{signed(c?.delta)}　{percent(c?.rate,true)}</b></span>)}</div>
-            {bridge?<p>销量 {bridge.q0} → {bridge.q1} 件　·　单件毛利 {amount(bridge.u0)} → {amount(bridge.u1)}</p>:<p>{drivers?'零销量或仅成本，不分解单件毛利。':'缺少可比上期，暂不推算变化。'}</p>}</div>
+            {bridge?<p>销量 {bridge.q0} → {bridge.q1} 件　·　单件毛利 {cashExact(bridge.u0)} → {cashExact(bridge.u1)}</p>:<p>{drivers?'零销量或仅成本，不分解单件毛利。':'缺少可比上期，暂不推算变化。'}</p>}</div>
             {drivers&&<Effects rows={[...(bridge?[{name:'销量影响',amount:bridge.volume},{name:'单件毛利影响',amount:bridge.unit}]:[{name:'非可比金额',amount:drivers.unallocated}]),{name:'仅成本变化',amount:drivers.costOnly}]}/>}
             {bridge&&<><h3>单件毛利影响拆分</h3><Effects rows={bridge.pieces}/><small>按本期销量折算，已含在单件毛利影响中。费用缺项与跨报表差异保留在余额，不能据此确认原因。</small></>}
         </>}
@@ -185,22 +188,22 @@ export default function ProductEvidence(props:EvidenceProps){
                         <i style={{height:Math.max(2,40*d.sales_quantity/peak)}}/>
                         <small>{d.date.slice(8)}</small></button>)}
                 </div>
-                <div className="cx-bridge"><span>毛利 <b>{amount(rawDay(pick)?.gross_profit)}</b></span><span>广告费 <b>{amount(pick.ads_missing?null:pick.ad_spend)}</b></span>
+                <div className="cx-bridge"><span>毛利 <b>{amount(rawDay(pick)?.gross_profit)}</b></span><span>广告费 <b>{spendText(pick.ads_missing?null:pick.ad_spend)}</b></span>
                     <span>访问 / 订单 <b>{pick.sessions_status==='reported'?num(pick.sessions):'待核'} / {num(pick.order_quantity)}</b></span>
                     <span>可售 <b>{rawDay(pick)?.stock_missing?'—':num(rawDay(pick)?.fba_sellable_qty)}</b></span></div>
                 <div className="od-scroll"><table><thead><tr><th>日期</th><th>销量</th><th>毛利</th><th>访问</th><th>订单</th><th>广告费</th><th>可售</th></tr></thead>
                 <tbody>{days.map(d=>{
                     const raw=rawDay(d);
                     return <tr key={d.date} data-selected={pick===d}><td><button aria-pressed={pick===d} onClick={()=>setSelected(d.date)}>{d.date.slice(5)}{journal.entries.some(t=>t.day===d.date)?' •':''}</button></td>
-                        <td>{num(d.sales_quantity)}</td><td>{amount(raw?.gross_profit)}</td><td>{d.sessions_status==='reported'?num(d.sessions):'待核'}</td><td>{num(d.order_quantity)}</td><td>{amount(d.ads_missing?null:d.ad_spend)}</td><td>{raw?.stock_missing?'—':num(raw?.fba_sellable_qty)}</td></tr>
+                        <td>{num(d.sales_quantity)}</td><td>{amount(raw?.gross_profit)}</td><td>{d.sessions_status==='reported'?num(d.sessions):'待核'}</td><td>{num(d.order_quantity)}</td><td>{spendText(d.ads_missing?null:d.ad_spend)}</td><td>{raw?.stock_missing?'—':num(raw?.fba_sellable_qty)}</td></tr>
                 })}</tbody></table></div></>:<small>缺少当前区间的日明细，周月归档不会拆分为逐日数值。</small>}
         </>}
         {tab==='阶段与变更'&&<>
             <div className="cx-spot"><b>{journal.stage||'阶段待确认'}</b>　{journal.launch?'上架 '+journal.launch:''}
-                {journal.launch&&<p>{launch?'累计销量 '+launch.units+' 件 · 首次售出 '+(launch.first||'尚无销量')+' · 广告投入 '+amount(launch.spend):'上架日至今的日明细不足，暂不累计'}</p>}
+                {journal.launch&&<p>{launch?'累计销量 '+launch.units+' 件 · 首次售出 '+(launch.first||'尚无销量')+' · 广告投入 '+spendText(launch.spend):'上架日至今的日明细不足，暂不累计'}</p>}
                 <small>{start} 至 {end} · 预算与底线仅适用于本区间及当前口径</small>
-                <p>区间广告 {amount(n.spend)} / 预算 {amount(journal.budget)}　·　毛利底线 {amount(journal.minimum)}</p>
-                {journal.budget!=null&&n.spend>journal.budget&&<p className="od-bad">区间投入超过预算 {amount(n.spend-journal.budget)}</p>}
+                <p>区间广告 {spendText(n.spend)} / 预算 {spendText(journal.budget)}　·　毛利底线 {amount(journal.minimum)}</p>
+                {journal.budget!=null&&n.spend>journal.budget&&<p className="od-bad">区间投入超过预算 {spendText(n.spend-journal.budget)}</p>}
                 {journal.minimum!=null&&n.profit<journal.minimum&&<p className="od-bad">低于毛利底线 {amount(journal.minimum-n.profit)}</p>}</div>
             <form onSubmit={e=>{
                 e.preventDefault();const f=new FormData(e.currentTarget);

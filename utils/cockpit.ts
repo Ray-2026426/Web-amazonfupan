@@ -46,6 +46,20 @@ const bucket = (parts:string[],count:number):Bucket=>({
 });
 const partsFor = (row:TrendRow|TargetRow,lens:keyof typeof lenses)=>axes[lens].map(by=>identity(row,by));
 export const inGroup = (row:TrendRow,lens:keyof typeof lenses,id:string)=>!id||JSON.stringify(partsFor(row,lens))===id;
+const knownAsin = (value?:string) => {
+    const text = (value || '').trim();
+    return text && !['Unknown','—','-','未知','未分配'].includes(text) ? text : '';
+};
+/** 分组分析只在父体、子体列表取商品图；父体没有独立主图时，后续用代表子体图。 */
+export function cockpitImage(group:{current:DataRow[];bases:DataRow[][]}, lens:Lens) {
+    if (lens !== 'variant' && lens !== 'siteParent') return null;
+    const row = group.current.find(r => r.sessions_status !== 'cost_only') || group.current.at(-1)
+        || group.bases.find(rows => rows.length)?.at(-1);
+    if (!row) return null;
+    const child = knownAsin(row.child_asin), parent = knownAsin(row.parent_asin);
+    const asin = lens === 'variant' ? child : (parent && parent !== child ? parent : child || parent);
+    return asin ? {asin, name: row.product_name} : null;
+}
 
 function summarize(group:Bucket,data:AnalysisData,start:string,finish:string) {
     const end=data.through?formatDate(data.through):'';

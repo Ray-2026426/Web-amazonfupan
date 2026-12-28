@@ -246,7 +246,7 @@ test('专题瀑布展示负毛利，单边缺失不计算损失，非正销售�
   const html=render(waterfall.ProfitWaterfall,{current:u.aggregateData(currentRows),last:u.aggregateData(lastRows),currentRows,lastRows});
   assert.match(html,/1 个店铺商品缺少一侧记录/);
   assert.match(html,/暂停收入与毛利率分解/);
-  assert.match(html,/\$50.00/);
+  assert.match(html,/\$50/);
   assert.doesNotMatch(html,/NaN|Infinity/);
 });
 

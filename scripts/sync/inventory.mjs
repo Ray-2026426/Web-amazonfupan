@@ -5,7 +5,7 @@
  * 每天跑一次，按「日期 + 店铺 + MSKU + ASIN + FNSKU」存一行，字段直接对齐领星库存报表：
  *   可售 / 预留 / 在途(已发/收货中/处理中) / 不可售 / 在库合计 / 可售天数 / 售罄率 / 总成本 / 图片
  */
-import {inventoryIdentity,distinctInventory} from './stock-identity.mjs';
+import {inventoryIdentity,distinctInventory,inventoryOnHand} from './stock-identity.mjs';
 import {sourceArchive} from './source-archive.mjs';
 import {cleanupSourceArchives} from './cleanup-archives.mjs';
 import {stockParams} from './report-params.mjs';
@@ -136,7 +136,7 @@ for (const shop of active) {
                 inbound_working: num(item.afn_inbound_working_quantity),
                 researching: num(item.afn_researching_quantity),
                 unsellable: num(item.afn_unsellable_quantity),
-                total_onhand: num(item.total_onhand_quantity ?? item.quantity),
+                total_onhand: inventoryOnHand(item),
                 days_of_supply: num(item.historical_days_of_supply),
                 sell_through: num(item.sell_through),
                 health: text(item.fba_inventory_level_health_status || item.warn_status_name),

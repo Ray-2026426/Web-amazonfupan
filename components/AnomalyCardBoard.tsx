@@ -15,6 +15,7 @@ const money = (value: number) => {
     const sign = value < 0 ? '-' : '';
     const abs = Math.abs(value);
     if (abs >= 10000) return `${sign}$${(abs / 10000).toFixed(2)}万`;
+    if (abs < 10) return `${sign}$${abs.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
     return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
 };
 const pct = (value: number | null) => (value === null ? '—' : `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`);

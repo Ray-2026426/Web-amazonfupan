@@ -142,6 +142,7 @@ const EMPTY_COST = {
     logistics_costs: 0,
     fulfillment_fee: 0,
     fba_storage_fee: 0,
+    total_stock_fee: 0,
     purchase_costs: 0,
     selling_fee: 0,
     /**
@@ -152,6 +153,20 @@ const EMPTY_COST = {
     fba_international_inbound_fee: 0,
 };
 
+/**
+ * 仓储费合计：领星现在把月仓储、分摊仓储、长期仓储拆开返回。
+ * 优先用 total_stock_fee；旧快照没有合计时，再把分项加总。
+ */
+export function storageAmount(row) {
+    if (!row) return 0;
+    if (row.total_stock_fee !== null && row.total_stock_fee !== undefined && row.total_stock_fee !== '') {
+        return num(row.total_stock_fee);
+    }
+    return num(row.fba_storage_fee) + num(row.shared_fba_storage_fee)
+        + num(row.long_term_storage_fee) + num(row.shared_long_term_storage_fee)
+        + num(row.long_term_stock_fee);
+}
+
 /** 「有活动」判定：任一经纬度非 0 才保留，避免把整个 ASIN 目录（97% 是零）搬进库 */
 const ACTIVE_FIELDS = ['volume', 'amount', 'order_items', 'impressions', 'clicks', 'spend', 'sessions_total', 'sessions', 'sessions_mobile', 'page_views_mobile', 'page_views_total', 'page_views', 'ad_order_quantity'];
 
@@ -159,11 +174,24 @@ export function isActiveRow(row) {
     return ACTIVE_FIELDS.some((k) => num(row[k]) !== 0);
 }
 
-/** 旧的品名取值逻辑，作为映射解析不到时的兜底 */
+function bestPrice(row) {
+    const prices = row.price_list || [];
+    return prices.reduce((a, b) => (num(b?.volume) > num(a?.volume) ? b : a), prices[0]) || {};
+}
+
 function legacyProductName(row) {
     const prices = row.price_list || [];
-    const best = prices.reduce((a, b) => (num(b?.volume) > num(a?.volume) ? b : a), prices[0]);
+    const best = bestPrice(row);
     return best?.local_name || prices.find((p) => p?.local_name)?.local_name || row.local_name || '';
+}
+
+/** 产品表现顶层 sku/msku 常为空，真实编码在 price_list 里 */
+function listingCodes(row) {
+    const best = bestPrice(row);
+    return {
+        sku: toText(best.local_sku || row.sku || row.local_sku),
+        msku: toText(best.seller_sku || best.msku || row.seller_sku || row.msku),
+    };
 }
 
 /** 按「pp. / op.」前缀取值：op 取自成本对象，pp 取自产品表现行 */
@@ -217,6 +245,7 @@ export function toDataRow({ shop, row, cost, date, fieldMap }) {
         sub_category: pickText('sub_category') || categoryLevel2(row.categories),
         parent_asin: pickText('parent_asin') || row.parent_asin || '',
         child_asin: asin,
+        ...listingCodes(row),
         // 领星 item_name 是 Amazon 标题，不是内部品名。品名默认取 price_list 里销量最大的 local_name。
         product_name: pickText('product_name') || legacyProductName(row),
 
@@ -258,7 +287,8 @@ export function toDataRow({ shop, row, cost, date, fieldMap }) {
         impressions: pickNumber('impressions'),
         clicks: pickNumber('clicks'),
         natural_orders: pickNumber('natural_orders'),
-        natural_clicks: pickNumber('natural_clicks'),
+        // 流量未回填时，领星会把自然点击算成负数（0 - 广告点击）。负数不能入库。
+        natural_clicks: Math.max(0, pickNumber('natural_clicks')),
 
         rating: pickNumber('rating'),
         review_count: pickNumber('review_count'),
@@ -288,6 +318,8 @@ export function toCostOnlyRow({ shop, asin, cost, date, meta }) {
         sub_category: '',
         parent_asin: '',
         child_asin: asin,
+        sku: meta?.sku || '',
+        msku: meta?.msku || '',
         product_name: meta?.product_name || (asin === UNASSIGNED_ASIN ? '未归属成本' : ''),
 
         sales_quantity: 0,
@@ -300,7 +332,7 @@ export function toCostOnlyRow({ shop, asin, cost, date, meta }) {
 
         first_mile_cost: abs(c.logistics_costs),
         procurement_cost: abs(c.purchase_costs),
-        storage_fee: abs(c.fba_storage_fee),
+        storage_fee: abs(storageAmount(c) || c.fba_storage_fee),
         fba_fee: abs(c.fulfillment_fee),
         refund_cost: abs(c.refund_amount),
         platform_commission: abs(c.selling_fee),
@@ -322,7 +354,7 @@ export function hasMeaningfulCost(cost) {
         Math.abs(num(cost.gross_profit)) +
         Math.abs(num(cost.logistics_costs)) +
         Math.abs(num(cost.purchase_costs)) +
-        Math.abs(num(cost.fba_storage_fee)) +
+        Math.abs(storageAmount(cost)) +
         Math.abs(num(cost.fulfillment_fee)) +
         Math.abs(num(cost.refund_amount)) +
         Math.abs(num(cost.selling_fee)) + Math.abs(num(cost.fba_international_inbound_fee));
@@ -378,7 +410,10 @@ export function mergeOrderProfit(opRows, { firstMileField = 'logistics_costs' } 
         cur.gross_profit += num(r.gross_profit);
         cur.logistics_costs += abs(r[firstMileField]);
         cur.fulfillment_fee += abs(r.fulfillment_fee);
-        cur.fba_storage_fee += abs(r.fba_storage_fee);
+        const storage = abs(storageAmount(r));
+        // 旧映射仍指向 fba_storage_fee；两边都写入合计，避免云端旧配置继续少算长期仓储。
+        cur.fba_storage_fee += storage;
+        cur.total_stock_fee += storage;
         cur.purchase_costs += abs(r.purchase_costs);
         cur.selling_fee += abs(r.selling_fee);
         cur.fba_international_inbound_fee += abs(r.shared_fba_international_inbound_fee);

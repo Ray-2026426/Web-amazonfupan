@@ -575,7 +575,11 @@ async function main() {
             const {sid,asin}=orderIdentity(row);
             if (!sid || !asin) continue;
             const key = sid+'|'+asin;
-            if (!opMeta.has(key)) opMeta.set(key, { product_name: price.local_name || '' });
+            if (!opMeta.has(key)) opMeta.set(key, {
+                product_name: price.local_name || '',
+                sku: price.local_sku || '',
+                msku: price.seller_sku || row.msku || '',
+            });
         }
         let costOnlyAdded = 0;
         let unassignedAdded = 0;

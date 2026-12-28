@@ -68,6 +68,9 @@ html.dark .cp{--cp-plan:#efb660}
 .cp-wheel b{display:block;color:var(--ink);font-size:clamp(16px,1.5cqw,23px)}
 .od .cp-legend button{width:100%;padding:8px 6px;gap:6px;border-radius:6px;font-size:12.5px;text-align:left}
 .cp-legend span,.cp-row>span:first-child>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;display:block}
+.cp-legend>button>span.inline-flex,.tl-deviations .cp-object>span.inline-flex{display:inline-flex;min-width:32px;max-width:32px;overflow:hidden}
+.tl-deviations .cp-object{display:flex;align-items:center;gap:7px;min-width:0}
+.tl-deviations .cp-object>span:not(.inline-flex){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .cp-legend i{width:8px;height:8px;border-radius:3px;flex-shrink:0}
 .cp-legend b{margin-left:auto;font-weight:600}
 .cp-matrix h2 span{font-size:13px;color:var(--sub);font-weight:400}
@@ -82,7 +85,7 @@ html.dark .cp{--cp-plan:#efb660}
 .od .cp-head{border:0;color:var(--sub);font-size:12px}
 .cp-head button{justify-content:flex-end;padding:6px 8px;border-radius:6px}
 .cp-head button:hover{color:var(--accent)}
-.cp-matrix .cx-pager{border-top:1px solid var(--border);padding:8px}
+.cp-matrix .cx-pager,.ds-panel .cx-pager{border-top:1px solid var(--border);padding:8px}
 @container(max-width:1050px){
   .cp-cards{gap:8px}
   .cp-charts{grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr)}

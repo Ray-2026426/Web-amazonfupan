@@ -45,7 +45,7 @@ export const FIELD_MAPPINGS = [
   { web_field: 'refund_cost', web_label: '退款金额', export_label: '退款金额', lingxing_field: 'op.refund_amount', group: 'cost' },
   { web_field: 'first_mile_cost', web_label: '头程费用', export_label: '头程费用', lingxing_field: 'op.logistics_costs', group: 'cost' },
   { web_field: 'fba_fee', web_label: 'FBA费用', export_label: 'FBA费用', lingxing_field: 'op.fulfillment_fee', group: 'cost' },
-  { web_field: 'storage_fee', web_label: '仓储费用', export_label: '仓储费用', lingxing_field: 'op.fba_storage_fee', group: 'cost' },
+  { web_field: 'storage_fee', web_label: '仓储费用', export_label: '仓储费用', lingxing_field: 'op.total_stock_fee', group: 'cost' },
   { web_field: 'procurement_cost', web_label: '采购费用', export_label: '采购费用', lingxing_field: 'op.purchase_costs', group: 'cost' },
   { web_field: 'platform_commission', web_label: '佣金费用', export_label: '佣金费用', lingxing_field: 'op.selling_fee', group: 'cost' },
 

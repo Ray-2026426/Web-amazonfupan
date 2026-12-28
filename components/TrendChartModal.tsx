@@ -956,7 +956,7 @@ export const TrendChartModal: React.FC<TrendChartModalProps> = ({
                                             className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10.5px] text-slate-600 transition-colors hover:bg-slate-50"
                                         >
                                             {copyState === 'ok' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                                            {copyState === 'ok' ? '已复制' : copyState === 'err' ? '复制失败' : '复制到飞书'}
+                                            {copyState === 'ok' ? '已复制' : copyState === 'err' ? '复制失败' : '复制'}
                                         </button>
                                     </div>
                                     <span className="text-[10px]" style={{ color: theme.textSubtle }}>

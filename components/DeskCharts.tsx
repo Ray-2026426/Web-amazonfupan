@@ -8,6 +8,7 @@ import {format,pct} from './CockpitTrend';
 export const palette=['#7664dc','#159edb','#12ae90','#eaa046','#e36887','#4b73c8','#84b953','#bd77ce','#939dae'];
 export const num=(v:number|null)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:2});
 export const cash=(v:number|null)=>format('sales_amount',v);
+export const cashExact=(v:number|null)=>v==null?'—':(v<0?'−':'')+'$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const fixed=(v:number|null)=>v==null?'—':v.toFixed(2);
 export type PickProduct=(p:ProductGroup)=>void;
 export function Cards({items}:{items:string[][]}){
@@ -47,7 +48,7 @@ export function Ranking<T extends Item>({title,note,rows,columns,onPick,label,se
                 <button onClick={()=>{sort(i);reverse(i===order?!desc:true);go(0)}}>{name}{order===i?desc?' ↓':' ↑':''}</button>
             </th>)}</tr></thead><tbody>{list.slice(current*10,current*10+10).map(r=>{
                 const text=<span className="ds-name" title={[r.name,r.detail].filter(Boolean).join(' · ')}>
-                    {images&&r.imageAsin&&<ProductImageThumb url={resolveProductImage(images,{asin:r.imageAsin,productName:r.detail})} asin={images.parentChild?.get(normImageKey(r.imageAsin))||r.imageAsin} label={r.detail||r.name}/>}
+                    {images&&r.imageAsin&&<ProductThumb images={images} asin={r.imageAsin} name={r.detail||r.name}/>}
                     <span><b>{r.name}</b>{r.detail&&<small>{r.detail}</small>}</span></span>;
                 return <tr key={r.id} onClick={onPick?()=>onPick(r):undefined} className={onPick?'ds-link':''}>
                     <td>{onPick?<button>{text}<ChevronRight size={14}/></button>:text}</td>
@@ -59,22 +60,29 @@ export function Ranking<T extends Item>({title,note,rows,columns,onPick,label,se
     </Panel>;
 }
 
-export type Bar={name:string;value:number|null;caption:string;color?:string;select?:()=>void};
-export function Bars({items}:{items:Bar[]}){
+export function ProductThumb({images,asin,name}:{images?:ProductImageLookup|null;asin?:string;name?:string}){
+    if(!asin)return null;
+    return <ProductImageThumb url={resolveProductImage(images,{asin,productName:name})}
+        asin={images?.parentChild?.get(normImageKey(asin))||asin} label={name||asin}/>;
+}
+export type Bar={name:string;value:number|null;caption:string;color?:string;select?:()=>void;imageAsin?:string;detail?:string};
+export function Bars({items,images}:{items:Bar[];images?:ProductImageLookup}){
     const max=Math.max(0,...items.map(i=>Math.abs(i.value??0)));
     if(!items.length||items.every(i=>i.value==null))return <Empty/>;
     return <div className="ds-bars">{items.map((b,i)=>{
-        const body=<><span><b>{b.name}</b><span>{b.caption}</span></span>
+        const body=<><span>{b.imageAsin&&<ProductThumb images={images} asin={b.imageAsin} name={b.detail||b.name}/>}<b>{b.name}</b><span>{b.caption}</span></span>
             <i><i style={{background:b.value<0?'var(--bad)':b.color||palette[i%palette.length],width:(max?Math.abs(b.value)/max*100:0)+'%'}}/></i></>;
         return b.select?<button key={b.name} onClick={b.select}>{body}</button>:<div key={b.name}>{body}</div>;
     })}</div>;
 }
-export function Stacks({labels,items}:{labels:string[];items:{name:string;values:number[];caption:string}[]}){
+export function Stacks({labels,items,images}:{labels:string[];items:{name:string;values:number[];caption:string;imageAsin?:string;detail?:string}[];images?:ProductImageLookup}){
     if(!items.length)return <Empty/>;
     return <div className="ds-stack"><div className="ds-legend">{labels.map((l,i)=><span key={l}><i style={{background:palette[i]}}/>{l}</span>)}</div>
         {items.map(item=>{
             const sum=item.values.reduce((s,v)=>s+v,0);
-            return <div key={item.name}><span>{item.name}</span><div>{item.values.map((v,i)=><i key={i}
+            return <div key={item.name}><span className={item.imageAsin?'ds-name':undefined}>
+                {item.imageAsin&&<ProductThumb images={images} asin={item.imageAsin} name={item.detail||item.name}/>}
+                <span>{item.name}</span></span><div>{item.values.map((v,i)=><i key={i}
                 title={labels[i]+' '+num(v)+' · '+pct(sum?v/sum:null)} style={{width:(sum?v/sum*100:0)+'%',background:palette[i]}}/>)}</div>
                 <b>{item.caption}</b></div>;
         })}</div>;

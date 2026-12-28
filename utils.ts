@@ -617,6 +617,21 @@ export const formatMoney = (amount: number | undefined, country: string = '美�
     return new Intl.NumberFormat(info.locale, { style: 'currency', currency: info.code }).format(amount);
 };
 
+/** 毛利额、销售额：绝对值满 10 取整；小于 10 最多保留两位小数，避免小额被抹成 0 或 1。 */
+export const salesProfitDigits = (amount: number): number =>
+    Math.abs(amount) < 10 ? 2 : 0;
+
+export const formatSalesProfitNumber = (amount: number): string =>
+    new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: salesProfitDigits(amount),
+    }).format(amount);
+
+export const formatSalesProfitUsd = (amount: number, signed = false): string => {
+    const sign = amount < 0 ? '−' : signed && amount > 0 ? '+' : '';
+    return sign + '$' + formatSalesProfitNumber(Math.abs(amount));
+};
+
 export const formatMoneyNoDecimals = (amount: number | undefined, country: string = '美国'): string => {
     if (amount === undefined || amount === null) return getCurrencySymbol(country) + '0';
     const info = getCurrencyInfo(country);
@@ -624,7 +639,7 @@ export const formatMoneyNoDecimals = (amount: number | undefined, country: strin
         style: 'currency', 
         currency: info.code, 
         minimumFractionDigits: 0, 
-        maximumFractionDigits: 0 
+        maximumFractionDigits: salesProfitDigits(amount)
     }).format(amount);
 };
 

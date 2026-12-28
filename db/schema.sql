@@ -769,7 +769,7 @@ insert into field_mappings (web_field, export_label, lingxing_field) values
     ('refund_cost', '退款金额', 'op.refund_amount'),
     ('first_mile_cost', '头程费用', 'op.logistics_costs'),
     ('fba_fee', 'FBA费用', 'op.fulfillment_fee'),
-    ('storage_fee', '仓储费用', 'op.fba_storage_fee'),
+    ('storage_fee', '仓储费用', 'op.total_stock_fee'),
     ('procurement_cost', '采购费用', 'op.purchase_costs'),
     ('platform_commission', '佣金费用', 'op.selling_fee'),
     ('page_views', '浏览量', 'pp.page_views_total'),
@@ -797,6 +797,10 @@ insert into field_mappings (web_field, export_label, lingxing_field) values
     ('sbv_sales', 'SBV广告销售额', 'pp.shared_ads_sbv_sales'),
     ('ad_orders', '广告订单量', 'pp.ad_order_quantity')
 on conflict (web_field) do nothing;
+-- 旧默认把仓储费只对到月仓储。领星现口径是仓储费合计，仅纠正仍停留在旧默认值的配置。
+update field_mappings
+set lingxing_field = 'op.total_stock_fee', updated_at = now()
+where web_field = 'storage_fee' and lingxing_field = 'op.fba_storage_fee';
 
 -- 成本匹配 / 逐产品字段覆盖已下线：前者用不上，后者由上面的字段映射取代。
 drop table if exists cost_asin_rules;

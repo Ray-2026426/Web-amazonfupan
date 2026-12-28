@@ -3,6 +3,7 @@ import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YA
 import { Droplets, TrendingDown, TrendingUp } from 'lucide-react';
 import type { AggregatedData, DataRow } from '../types';
 import {productList} from '../utils/workbench';
+import {formatMoneyNoDecimals} from '../utils';
 
 interface ProfitWaterfallProps {
     current: AggregatedData;
@@ -26,7 +27,7 @@ const COST_STEPS: { key: keyof AggregatedData; label: string }[] = [
 ];
 
 const money = (value: number) => Number.isFinite(value)
-    ? value.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}) : '—';
+    ? formatMoneyNoDecimals(value) : '—';
 
 export const ProfitWaterfall: React.FC<ProfitWaterfallProps> = ({ current, last, currentRows, lastRows, onFocusAsin }) => {
     const steps = useMemo<Step[]>(() => {

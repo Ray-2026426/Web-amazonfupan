@@ -1,5 +1,5 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
-import {applyFbaFeeCorrection} from '../utils';
+import {applyFbaFeeCorrection, formatSalesProfitNumber} from '../utils';
 import {scopeMatcher} from '../utils/workbenchScope';
 import type {DataRow, FilterState, PeriodMode} from '../types';
 import type {AnalysisData} from '../utils/contribution';
@@ -9,11 +9,12 @@ import {indicators,isRatio,series,trendWindow,type Indicator,type Group,type Tre
 export type HistorySource={monthly:DataRow[];weekly:DataRow[];token?:string;refresh:number};
 const unit={day:'日',week:'周',month:'月'};
 const number=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+const money=(k:Indicator,v:number)=>k==='sales_quantity'?number.format(v):formatSalesProfitNumber(v);
 export const pct=(v:number|null)=>v==null?'—':(v*100).toFixed(1)+'%';
 export const format=(k:Indicator,v:number|null)=>v==null?'—':isRatio(k)?pct(v):
-    (v<0?'−':'')+(k==='sales_quantity'?'':'$')+number.format(Math.abs(v));
+    (v<0?'−':'')+(k==='sales_quantity'?'':'$')+money(k,Math.abs(v));
 const tick=(k:Indicator,v:number)=>isRatio(k)?pct(v):
-    (Math.abs(v)>=10000?number.format(v/10000)+'万':number.format(v));
+    (Math.abs(v)>=10000?money(k,v/10000)+'万':money(k,v));
 const range=(p:Point)=>p.from===p.to?p.from:p.from+' 至 '+p.to;
 
 export function useHistory(data:AnalysisData,source:HistorySource|undefined,filters:FilterState,corrected:boolean) {

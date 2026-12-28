@@ -16,7 +16,9 @@ const SEVERITY: Record<Finding['severity'], { text: string; dot: string; chip: s
 
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 const signed = (value: number | null) => (value === null ? '—' : `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`);
-const money = (value: number) => (Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(2)} 万` : value.toFixed(0));
+const money = (value: number) => (Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(2)} 万`
+    : Math.abs(value) < 10 ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+    : value.toFixed(0));
 
 /** 结论格：一个指标 + 判定色 */
 const MetricCell: React.FC<{ label: string; value: string; tone?: 'good' | 'bad' | 'neutral'; note?: string }> = ({ label, value, tone = 'neutral', note }) => (
@@ -46,7 +48,9 @@ export const AnomalyRadar: React.FC<{
 }> = ({ report, onDrillAsin, periodLabel }) => {
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
     const {core,findings,normalNotes,mix}=report;
-    const signedUsd=(n:number)=>(n>0?'+':n<0?'−':'')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const signedUsd=(n:number)=>(n>0?'+':n<0?'−':'')+'$'+(Math.abs(n)<10
+        ?Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2})
+        :Math.round(Math.abs(n)).toLocaleString('en-US'));
 
     const status = core.anomalous ? (findings.some(item => item.severity === 'critical') ? 'critical' : 'warning') : 'healthy';
     const statusMeta = status === 'critical'
@@ -219,7 +223,7 @@ export const AnomalyRadar: React.FC<{
                                                             >
                                                                 <span className="font-mono">{asin.asin}</span>
                                                                 <span className={asin.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                                                                    {asin.delta >= 0 ? '+' : ''}{Math.abs(asin.delta) >= 10000 ? `${(asin.delta / 10000).toFixed(1)}万` : asin.delta.toFixed(0)}
+                                                                    {asin.delta >= 0 ? '+' : ''}{Math.abs(asin.delta) >= 10000 ? `${(asin.delta / 10000).toFixed(1)}万` : Math.abs(asin.delta) < 10 ? asin.delta.toLocaleString('en-US', { maximumFractionDigits: 2 }) : asin.delta.toFixed(0)}
                                                                 </span>
                                                             </button>
                                                         ))}

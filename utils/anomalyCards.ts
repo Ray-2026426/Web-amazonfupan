@@ -130,7 +130,9 @@ const marginOf = (sales: number, profit: number) => (sales > 0 ? profit / sales 
 
 const money = (value: number) => {
     const abs = Math.abs(value);
-    const text = abs >= 10000 ? `${(value / 10000).toFixed(1)}万` : Math.round(value).toLocaleString('zh-CN');
+    const text = abs >= 10000 ? `${(value / 10000).toFixed(1)}万`
+        : abs < 10 ? value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+        : Math.round(value).toLocaleString('zh-CN');
     return text;
 };
 

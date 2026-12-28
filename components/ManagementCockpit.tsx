@@ -8,10 +8,10 @@ import type {WorkbenchScopeState} from './WorkbenchScope';
 import {atParent,availableLenses,defaultLens,scopeKey} from '../utils/workbenchScope';
 import StockDashboard from './StockDashboard';
 import {adMetrics} from '../utils/deskAnalysis';
-import {Bars,Panel} from './DeskCharts';
+import {Bars,Panel,ProductThumb} from './DeskCharts';
 import type {Diagnosis} from '../utils/signals';
 import type {AnalysisData} from '../utils/contribution';
-import {attainment,cockpit,indicators,isRatio,keys,lenses,type Group,type Lens,type Indicator} from '../utils/cockpit';
+import {attainment,cockpit,cockpitImage,indicators,isRatio,keys,lenses,type Group,type Lens,type Indicator} from '../utils/cockpit';
 import {CockpitTrend,format,pct,type HistorySource} from './CockpitTrend';
 import AdDesk,{adPages,type AdPage,type CampaignReport} from './AdDesk';
 import {PerformanceCharts} from './PerformanceCharts';
@@ -78,13 +78,16 @@ function MetricCard({k,group,plan,selected,select,data}:{
     </button>;
 }
 
-function Composition({groups,lens,pick,viewAll,selected}:{selected:Indicator;groups:Group[];lens:Lens;pick:(s:string)=>void;viewAll:()=>void}){
+function Composition({groups,lens,pick,viewAll,selected,imageLookup}:{selected:Indicator;groups:Group[];lens:Lens;pick:(s:string)=>void;viewAll:()=>void;imageLookup?:ProductImageLookup}){
     const metric=isRatio(selected)?'sales_amount':selected;
     const slices=useMemo(()=>{
-        const positive=groups.map(g=>({id:g.id,name:lens==='variant'?g.name+' · '+(g.current[0]?.shop_name||''):g.name,n:g.stats[metric].actual})).filter(s=>s.n>0).sort((a,b)=>b.n-a.n);
+        const positive=groups.map(g=>{
+            const image=cockpitImage(g,lens);
+            return {id:g.id,name:lens==='variant'?g.name+' · '+(g.current[0]?.shop_name||''):g.name,n:g.stats[metric].actual,imageAsin:image?.asin,detail:image?.name};
+        }).filter(s=>s.n>0).sort((a,b)=>b.n-a.n);
         const total=positive.reduce((s,r)=>s+r.n,0);
         const head=positive.slice(0,5);
-        if(positive.length>5)head.push({name:'其他 '+(positive.length-5)+' 项',id:'',n:positive.slice(5).reduce((s,r)=>s+r.n,0)});
+        if(positive.length>5)head.push({name:'其他 '+(positive.length-5)+' 项',id:'',n:positive.slice(5).reduce((s,r)=>s+r.n,0),imageAsin:undefined,detail:undefined});
         let offset=0;
         return head.map((s,i)=>{
             const share=s.n/total, start=offset;
@@ -106,7 +109,7 @@ function Composition({groups,lens,pick,viewAll,selected}:{selected:Indicator;gro
             </div>
             <div className="cp-legend">{slices.map(s=><button key={s.id}
                 title={s.name+' · '+format(metric,s.n)} onClick={()=>s.id?pick(s.id):viewAll()}>
-                <i style={{background:s.color}}/><span>{s.name}</span><b>{pct(s.share)}</b></button>)}</div>
+                <i style={{background:s.color}}/>{s.imageAsin&&<ProductThumb images={imageLookup} asin={s.imageAsin} name={s.detail||s.name}/>}<span>{s.name}</span><b>{pct(s.share)}</b></button>)}</div>
         </div>:<div className="cp-empty">暂无正值记录</div>}
         <button className="od-link cp-all" onClick={viewAll}>查看全部{groupName(lens)} <ChevronRight size={14}/></button>
     </section>;
@@ -154,10 +157,10 @@ function Matrix({metric,groups,lens,plan,pick,data,mode,setMode,canOpen,imageLoo
             {items.slice(index*10,index*10+10).map(({g,cells})=>{
                 const row=g.current.at(-1)||g.bases[0]?.at(-1)||g.bases[1]?.at(-1);
                 const info=lens==='variant'?[row?.shop_name,row?.product_name].filter(Boolean).join(' · '):lens==='siteParent'?row?.product_name:'';
-                const imageAsin=lens==='variant'?row?.child_asin:lens==='siteParent'?row?.parent_asin||row?.child_asin:'';
+                const image=cockpitImage(g,lens);
                 return <button key={g.id} className="cp-row" disabled={!canOpen(g)} onClick={()=>pick(g.id)}>
                     <span className="cp-object" title={g.name}>
-                        {imageAsin&&<ProductImageThumb url={resolveProductImage(imageLookup,{asin:imageAsin,productName:row?.product_name})} asin={imageAsin} label={row?.product_name||g.name}/>}
+                        {image&&<ProductThumb images={imageLookup} asin={image.asin} name={image.name||g.name}/>}
                         <span><b>{g.name}</b>{info&&<small title={info}>{info}</small>}
                         {mode==='achievement'&&g.conflicts.length>0?<small className="cp-behind">目标暂算</small>:!g.current.length?<small>本期缺记录</small>:null}</span>
                         {canOpen(g)&&<ChevronRight size={14}/>}
@@ -322,12 +325,16 @@ function Overview({data,targets,filters,source,corrected,controls,scope,products
         <div className="ds-pair">
             <Panel title={groupName(lens)+indicators[metric]+'排名'} note={'本期前六 · '+groups.length+' 组'}
                 tool={<button className="od-link" onClick={showMatrix}>全部明细 <ChevronRight size={14}/></button>}>
-                <Bars items={ranked.map(g=>({name:lens==='variant'?g.name+' · '+g.current[0]?.shop_name:g.name,
-                    value:g.stats[metric].actual,caption:format(metric,g.stats[metric].actual),select:()=>choose(g.id)}))}/>
+                <Bars images={imageLookup} items={ranked.map(g=>{
+                    const image=cockpitImage(g,lens);
+                    return {name:lens==='variant'?g.name+' · '+g.current[0]?.shop_name:g.name,
+                    value:g.stats[metric].actual,caption:format(metric,g.stats[metric].actual),select:()=>choose(g.id),
+                    imageAsin:image?.asin,detail:image?.name};
+                })}/>
             </Panel>
-            <Composition selected={metric} {...{groups,lens}} pick={choose} viewAll={()=>showMatrix()}/>
+            <Composition selected={metric} {...{groups,lens,imageLookup}} pick={choose} viewAll={()=>showMatrix()}/>
         </div>
-        <PerformanceCharts data={data} groups={groups} lens={lens} metric={metric} plan={plan} pick={choose}/>
+        <PerformanceCharts data={data} groups={groups} lens={lens} metric={metric} plan={plan} pick={choose} imageLookup={imageLookup}/>
         <div ref={matrix}>
             <Matrix key={lens+scopeKey(filters)+start+finish} {...{metric,groups,lens,plan,data,mode,setMode,imageLookup}} pick={choose}
                 canOpen={g=>lens==='variant'?children.has(g.id):!!g.current.length||g.bases.some(b=>b.length)}/>

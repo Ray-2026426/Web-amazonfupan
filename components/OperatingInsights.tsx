@@ -3,6 +3,7 @@ import {adMetrics} from '../utils/deskAnalysis';
 import {groupProfitDrivers,sumRows,type AnalysisData} from '../utils/contribution';
 import type {Group} from '../utils/cockpit';
 import {format,pct} from './CockpitTrend';
+import {cashExact} from './DeskCharts';
 
 const count=(v:number|null)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:1});
 const money=(v:number|null)=>format('sales_amount',v);
@@ -20,9 +21,9 @@ export function OperatingInsights({data,total,inspect}:{data:AnalysisData;total:
     },[data,stats]);
     const revenue=stats.sales_amount.actual,units=stats.sales_quantity.actual;
     const metrics=[
-        ['流量与转化',['访问量 (Sessions)',count(t.visits)],['有效样本订单',count(t.matchedOrders)],['订单转化率',pct(t.cvr)],['客单价',money(ratio(revenue,t.orders))]],
-        ['广告效率',['广告花费',money(spend)],['广告销售额',money(t.output)],['ACOS',pct(t.acos)],['CPC',money(t.cpc)]],
-        ['单件与退款',['成交均价',money(ratio(revenue,units))],['单件毛利',money(ratio(stats.gross_profit.actual,units))],['退款金额',money(refund)],['退款占比',pct(ratio(refund,revenue))]]
+        ['流量与转化',['访问量 (Sessions)',count(t.visits)],['有效样本订单',count(t.matchedOrders)],['订单转化率',pct(t.cvr)],['客单价',cashExact(ratio(revenue,t.orders))]],
+        ['广告效率',['广告花费',money(spend)],['广告销售额',money(t.output)],['ACOS',pct(t.acos)],['CPC',cashExact(t.cpc)]],
+        ['单件与退款',['成交均价',cashExact(ratio(revenue,units))],['单件毛利',cashExact(ratio(stats.gross_profit.actual,units))],['退款金额',money(refund)],['退款占比',pct(ratio(refund,revenue))]]
     ] as const;
     const effects=drivers?[
         {name:'销量变化',n:drivers.volume},{name:'单件毛利变化',n:drivers.unit},{name:'仅成本记录',n:drivers.costOnly},

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getImageUploadState, startImageUpload, subscribeImageUpload } from './imageUploadTask';
 import { parseTargetData } from '../dataLoader';
-import { enrichTargetData } from '../utils';
+import { enrichTargetData, formatSalesProfitNumber } from '../utils';
 import { dailyCsvHeader, dailyCsvRows, dailyExportMatrix, type ExportLabels } from '../dailyExport';
 import { FIELD_GROUPS, FIELD_MAPPINGS } from '../shared/field-mapping.mjs';
 import { useEscClose } from './useEscClose';
@@ -736,7 +736,7 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
                               className={dayClass(cell.status, selected.has(cell.date))}
                               title={cell.info
                                 ? [
-                                    `${cell.date} · ${cell.info.rows} 行 · 销售额 ${Number(cell.info.sales_amount).toFixed(2)} · 毛利 ${Number(cell.info.gross_profit).toFixed(2)}`,
+                                    `${cell.date} · ${cell.info.rows} 行 · 销售额 ${formatSalesProfitNumber(Number(cell.info.sales_amount))} · 毛利 ${formatSalesProfitNumber(Number(cell.info.gross_profit))}`,
                                     ...anomalyReasons(cell.info).data.map(reason => `⚠ 数据异常：${reason}`),
                                     ...anomalyReasons(cell.info).business.map(reason => `◆ 经营异常（数据正确）：${reason}`),
                                   ].join('\n')
@@ -1048,8 +1048,8 @@ export const CloudAdminPanel: React.FC<{ onClose: () => void; onTargetsUpdated?:
                             <td className="py-2.5 pr-3">{row.shop_name}</td>
                             <td className="py-2.5 pr-3 font-mono text-[11px]">{row.asin}</td>
                             <td className="max-w-[240px] truncate py-2.5 pr-3">{row.product_name}</td>
-                            <td className="py-2.5 pr-3 text-right font-mono">{Number(row.sales_amount).toFixed(2)}</td>
-                            <td className="py-2.5 pr-3 text-right font-mono">{Number(row.gross_profit).toFixed(2)}</td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{formatSalesProfitNumber(Number(row.sales_amount))}</td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{formatSalesProfitNumber(Number(row.gross_profit))}</td>
                             <td className="py-2.5 text-right font-mono">{Number(row.ad_spend).toFixed(2)}</td>
                           </tr>
                         ))}

@@ -5,7 +5,7 @@ import {CLOUD_API_URL,getCloudToken} from '../cloudData';
 import {adMetrics,acosBands,channelMix,divide,groupRows,productGroups,matchCampaigns,campaignBoard,campaignTotals,type CampaignLine,type ProductGroup} from '../utils/deskAnalysis';
 import {pct} from './CockpitTrend';
 import {productKey} from '../utils/workbench';
-import {Bars,Cards,Panel,Ranking,Scatter,Stacks,cash,fixed,num,palette,type PickProduct} from './DeskCharts';
+import {Bars,Cards,Panel,Ranking,Scatter,Stacks,cash,cashExact,fixed,num,palette,type PickProduct} from './DeskCharts';
 
 export const adPages=['流量漏斗','广告效率','自然与广告','投放方式','投放结构'] as const;
 export type AdPage=typeof adPages[number];
@@ -123,7 +123,7 @@ export default function AdDesk(props:Props){
                 ['访问次数',num(all.visits),'浏览量 '+num(all.views)],
                 ['订单转化率',pct(all.cvr),'订单量 '+num(all.matchedOrders)+' ÷ 访问次数'],
                 ['每单件数',fixed(divide(all.units,all.matchedOrders)),'成交件数 '+num(all.units)],
-                ['整体客单价',cash(divide(all.sales,all.orders)),'总销售额 '+cash(all.sales)]
+                ['整体客单价',cashExact(divide(all.sales,all.orders)),'总销售额 '+cash(all.sales)]
             ]}/>
             <div className="ds-pair">
                 <Panel title="流量漏斗" note={'有效流量记录 '+all.usable+' / '+all.samples+' · 缺失、待回填及冲突已排除'}>
@@ -144,7 +144,7 @@ export default function AdDesk(props:Props){
         const alert=groups.filter(r=>r.negative>0);
         return <>
             <Cards items={[
-                ['自然订单',num(all.natural),'原表合计 · '+all.negative+' 条负值'],['广告订单',num(all.paid),'每单广告费 '+cash(all.cpa)],
+                ['自然订单',num(all.natural),'原表合计 · '+all.negative+' 条负值'],['广告订单',num(all.paid),'每单广告费 '+cashExact(all.cpa)],
                 ['自然订单占比',pct(all.organicShare),'自然订单 ÷ 两类订单合计'],['广告销售额占比',pct(divide(all.output,all.sales)),'按广告归因销售额计算']
             ]}/>
             <div className="ds-pair">
@@ -189,7 +189,7 @@ export default function AdDesk(props:Props){
     return <>
         <Cards items={[
             ['广告花费',cash(all.spend),'广告占比 '+pct(all.tacos)],['广告销售额',cash(all.output),'ACOS '+pct(all.acos)],
-            ['ROAS',fixed(all.roas),'广告转化率 '+pct(all.adCvr)],['CPC',cash(all.cpc),'点击 '+num(all.clicks)+' · CTR '+pct(all.ctr)]
+            ['ROAS',fixed(all.roas),'广告转化率 '+pct(all.adCvr)],['CPC',cashExact(all.cpc),'点击 '+num(all.clicks)+' · CTR '+pct(all.ctr)]
         ]}/>
         {all.clickSamples<all.samples&&<small>点击、CPC、CTR 和广告转化率按点击量有效的 {all.clickSamples} / {all.samples} 条商品记录计算。</small>}
         <div className="ds-pair">
@@ -205,6 +205,6 @@ export default function AdDesk(props:Props){
             <button aria-pressed={risk} onClick={()=>filter(true)}>无产出或 ACOS ≥ 50% · {flagged.length}</button>
         </div></div>
         <Ranking {...list} rows={risk?flagged:paid} title="商品投放效率" note={drill} columns={[
-            ['spend','花费',cash],['output','广告销售额',cash],['acos','ACOS',pct],['roas','ROAS',fixed],['clicks','点击'],['paid','广告订单'],['cpc','CPC',cash],['adCvr','广告转化率',pct],['margin','毛利率',pct]]}/>
+            ['spend','花费',cash],['output','广告销售额',cash],['acos','ACOS',pct],['roas','ROAS',fixed],['clicks','点击'],['paid','广告订单'],['cpc','CPC',cashExact],['adCvr','广告转化率',pct],['margin','毛利率',pct]]}/>
     </>;
 }

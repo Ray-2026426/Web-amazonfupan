@@ -180,7 +180,7 @@ for (const r of op.list) {
     cur.gross_profit += num(r.gross_profit);
     cur.first_mile += abs(r[FIRST_MILE_FIELD]);
     cur.fba_fee += abs(r.fulfillment_fee);
-    cur.storage_fee += abs(r.fba_storage_fee);
+    cur.storage_fee += abs(r.total_stock_fee ?? r.fba_storage_fee);
     cur.purchase += abs(r.purchase_costs);
     cur.commission += abs(r.selling_fee);
     costMap.set(key, cur);

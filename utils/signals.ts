@@ -11,6 +11,11 @@ export type Signal = {
 export const ratio=(a:number,b:number)=>b>0 ? a/b : null;
 const pct=(v:number)=> (v*100).toFixed(1)+'%';
 const usd=(v:number)=> (v<0?'−':'')+'$'+Math.abs(v).toFixed(2);
+const salesUsd=(v:number)=>{
+    const abs=Math.abs(v);
+    const text=abs<10?abs.toLocaleString('en-US',{maximumFractionDigits:2}):Math.round(abs).toLocaleString('en-US');
+    return (v<0?'−':'')+'$'+text;
+};
 const range=(a:string,b:string)=>a.slice(5)+' 至 '+b.slice(5);
 const complete=(d:ProcessDay)=>d.sessions_status==='reported' && (d.sessions>0||(!d.sales_quantity&&!d.order_quantity));
 function sum(days:ProcessDay[]){
@@ -78,7 +83,7 @@ export function diagnose(p:Product,dayCount:number,end:string,profile?:Journal,a
     const change=stars && priorStars && priorStars>0 && priorStars<=5 ? Math.round((stars-priorStars)*100)/100:null;
     const sample=r.review_count>0?' · '+r.review_count+' 条评论':' · 评论量待核';
     if(n.rows&&!p.hasProfit)add('数据','毛利待核',3,'本期毛利缺失，暂停毛利判断','核对订单利润表及成本归属','毛利字段完整后重新核算');
-    if(!n.rows)add('数据','本期缺记录',3,'上期毛利 '+(p.hasPriorProfit?usd(prev.profit):'—')+' · 本期没有该店铺商品记录','核对数据覆盖、在售状态和店铺映射','核实缺失或真实零销量后重新计算');
+    if(!n.rows)add('数据','本期缺记录',3,'上期毛利 '+(p.hasPriorProfit?salesUsd(prev.profit):'—')+' · 本期没有该店铺商品记录','核对数据覆盖、在售状态和店铺映射','核实缺失或真实零销量后重新计算');
     if(n.rows && !n.samples)add('数据','仅成本',3,'本期仅有费用记录','核对费用所属订单及归属日','费用归属已确认');
     if(p.conflict)add('数据','销量不符',3,'领星与原表销量不一致，保留原表','核对店铺、日期与退款调整后重新导入','销量一致，补数成功匹配');
     if(!visits && n.samples)add('数据','流量待核',3,'缺少 Sessions 或有成交但零流量，暂停订单 CVR','检查业务报告是否延迟，按完整日期重新导入','每个有成交的日期均有流量');
@@ -88,15 +93,15 @@ export function diagnose(p:Product,dayCount:number,end:string,profile?:Journal,a
     if(n.rows&&dayCount>0&&profile?.budget!=null&&n.spend>profile.budget)
         add('广告','区间预算超支',1,usd(n.spend)+' / '+usd(profile.budget),'复核归因窗口与预算调整记录','核实超支金额及投入产出');
     if(p.hasProfit&&dayCount>0&&profile?.minimum!=null&&n.profit<profile.minimum)
-        add('毛利','低于毛利底线',1,usd(n.profit)+' / '+usd(profile.minimum),'核对阶段计划与单件毛利','下一等长区间达到阶段底线');
+        add('毛利','低于毛利底线',1,salesUsd(n.profit)+' / '+salesUsd(profile.minimum),'核对阶段计划与单件毛利','下一等长区间达到阶段底线');
     if(ads && n.spend>=15 && n.clicks>=15 && !n.adOrders && !n.adSales)
         add('广告','有花费无广告订单',n.spend>=50?1:2,usd(n.spend)+' · '+n.clicks+' 次点击 · 0 广告单',
             '等归因回补后按搜索词排查无单花费，先限低意图词预算','归因回补后再看 7 天，无单词花费低于 $15');
     else if(!special && acos!=null && n.spend>=20 && acos>=.45)
-        add('广告','ACOS 偏高',acos>=.8&&n.spend>=50?1:2,'ACOS '+pct(acos)+' · 花费 '+usd(n.spend)+' / 广告销售 '+usd(n.adSales),
+        add('广告','ACOS 偏高',acos>=.8&&n.spend>=50?1:2,'ACOS '+pct(acos)+' · 花费 '+usd(n.spend)+' / 广告销售 '+salesUsd(n.adSales),
             '核算可承受 ACOS，分开复核品牌词和泛词的出价','7 天后 ACOS 低于 45%，同时毛利额不下降');
     if(!special && ads && tacos!=null && n.spend>=30 && tacos>=.25)
-        add('广告','广告占比偏高',2,'TACOS '+pct(tacos)+' · 花费 '+usd(n.spend)+' / 销售 '+usd(n.revenue),
+        add('广告','广告占比偏高',2,'TACOS '+pct(tacos)+' · 花费 '+usd(n.spend)+' / 销售 '+salesUsd(n.revenue),
             '分离拉新与防守预算，查自然成交能否承接','下个等长窗口 TACOS 低于 25%，销售额不下降');
     if(ctr!=null && n.impressions>=5000 && ctr<.002 && n.spend>=10)
         add('广告','点击率偏低',2,pct(ctr)+' · '+n.impressions+' 次曝光 / '+n.clicks+' 次点击',
@@ -140,7 +145,7 @@ export function diagnose(p:Product,dayCount:number,end:string,profile?:Journal,a
     }
     if(sameSpan&&prev.revenue>=200&&n.revenue>=0&&n.revenue<=prev.revenue*.7&&
        ![...p.currentRows,...p.previousRows].some(row=>row.missing_fields?.includes('sales_amount')))
-        add('销售','销售额下降',2,'上期 '+usd(prev.revenue)+' → 本期 '+usd(n.revenue),'检查销量、售价、促销和断货时段','使用同长度区间核对销售额');
+        add('销售','销售额下降',2,'上期 '+salesUsd(prev.revenue)+' → 本期 '+salesUsd(n.revenue),'检查销量、售价、促销和断货时段','使用同长度区间核对销售额');
     if(sameSpan&&prev.units>=20&&n.units>=0&&n.units<=prev.units*.7&&
        ![...p.currentRows,...p.previousRows].some(row=>row.missing_fields?.includes('sales_quantity')))
         add('销售','销量下降',2,'上期 '+prev.units+' → 本期 '+n.units+' 件','核对主销变体转化与可售天数','下一等长区间核对销量');
@@ -190,12 +195,12 @@ export function diagnose(p:Product,dayCount:number,end:string,profile?:Journal,a
         add('库存',cover===0?'可售为零':'库存覆盖不足',cover<7?1:2,'可售 '+r.fba_sellable_qty+' 件 · '+dayCount+' 天售 '+n.units+' 件 · 约 '+cover.toFixed(1)+' 天',
             '核对在途到仓日和补货周期，确认供货前暂缓扩量','复核可售量覆盖至少 14 天，并确认在途到仓日');
     if(refund!=null && refund>=.12 && n.refunds>=30)
-        add('退款','退款金额占比高',refund>=.25&&n.refunds>=100?1:2,usd(n.refunds)+' / 销售 '+usd(n.revenue)+' · '+pct(refund),
+        add('退款','退款金额占比高',refund>=.25&&n.refunds>=100?1:2,usd(n.refunds)+' / 销售 '+salesUsd(n.revenue)+' · '+pct(refund),
             '按原订单日期核对退款批次，排查高频原因与变体','下个等长窗口退款金额占比低于 12%');
     if(special && p.hasProfit && n.profit<0 && profile.minimum==null)
-        add('毛利',stage+'投入待核',3,'本期毛利 '+usd(n.profit),'核对阶段投入与剩余预算','确认区间毛利底线后复查');
+        add('毛利',stage+'投入待核',3,'本期毛利 '+salesUsd(n.profit),'核对阶段投入与剩余预算','确认区间毛利底线后复查');
     if(!special && p.hasProfit && n.samples && (n.profit<=-20 || (delta!=null&&delta<=-50)))
-        add('毛利',n.profit<0?'亏损':'毛利下降',n.profit<=-100||delta!=null&&delta<=-200?1:2,'毛利 '+usd(n.profit)+(delta!=null?' · 较上期 '+usd(delta):''),
+        add('毛利',n.profit<0?'亏损':'毛利下降',n.profit<=-100||delta!=null&&delta<=-200?1:2,'毛利 '+salesUsd(n.profit)+(delta!=null?' · 较上期 '+salesUsd(delta):''),
             '拆解销量、单件成本与广告花费，优先核实最大差额','下一完整周期毛利转正且不低于上期');
     const eligibility=!n.rows?'本期缺记录':!n.samples?'仅成本':p.conflict?'销量不符':!trend?'缺连续日明细':
         !trend.a.visits||!trend.b.visits||!trend.a.hasOrders||!trend.b.hasOrders?'数据待核':

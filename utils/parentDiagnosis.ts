@@ -2,6 +2,11 @@ import type { Diagnosis, Signal, Topic } from './signals';
 
 const pct = (v: number) => (v * 100).toFixed(1) + '%';
 const usd = (v: number) => (v < 0 ? '−' : '') + '$' + Math.abs(v).toFixed(2);
+const salesUsd = (v: number) => {
+    const abs = Math.abs(v);
+    const text = abs < 10 ? abs.toLocaleString('en-US', { maximumFractionDigits: 2 }) : Math.round(abs).toLocaleString('en-US');
+    return (v < 0 ? '−' : '') + '$' + text;
+};
 const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 const processTopics = new Set(['流量', '转化', '广告', '排名', '库存', '评分', '退款']);
 
@@ -51,23 +56,23 @@ export function judgeParent(children: Diagnosis[]) {
 
     if (profit != null && profit <= -20)
         add(signals, '毛利', '父体亏损', profit <= -100 ? 1 : 2,
-            '父体本期毛利 ' + usd(profit) + ' · ' + selling.length + ' 个子体合计',
+            '父体本期毛利 ' + salesUsd(profit) + ' · ' + selling.length + ' 个子体合计',
             '先看亏损最大的子体，再拆销量和单件成本', '下期父体毛利转正');
     if (delta != null && delta <= -50)
         add(signals, '毛利', '父体毛利下降', delta <= -200 ? 1 : 2,
-            '父体毛利 ' + usd(prevProfit!) + ' → ' + usd(profit!) + ' · 减少 ' + usd(delta),
+            '父体毛利 ' + salesUsd(prevProfit!) + ' → ' + salesUsd(profit!) + ' · 减少 ' + salesUsd(delta),
             '区分是整体下滑，还是少数子体把父体利润拉下去', '下期父体毛利回到上期水平');
     if (lead && concentration >= 0.6 && (lead.delta ?? 0) <= -50)
         add(signals, '毛利', '单子体拖累', concentration >= 0.8 ? 1 : 2,
-            lead.row.child_asin + ' 贡献了父体毛利降幅的 ' + pct(concentration) + ' · 该子体减少 ' + usd(lead.delta ?? 0),
+            lead.row.child_asin + ' 贡献了父体毛利降幅的 ' + pct(concentration) + ' · 该子体减少 ' + salesUsd(lead.delta ?? 0),
             '优先处理这个主拖累子体，不要平均用力', '该子体毛利止跌后，父体降幅明显收窄');
     else if (drops.length >= 2 && decliningShare >= 0.5 && (delta ?? 0) <= -50)
         add(signals, '毛利', '多子体同步下滑', drops.length >= 3 ? 1 : 2,
-            drops.length + ' / ' + selling.length + ' 个在售子体毛利下降 · 合计减少 ' + usd(dropAmount),
+            drops.length + ' / ' + selling.length + ' 个在售子体毛利下降 · 合计减少 ' + salesUsd(dropAmount),
             '先查价格、广告和流量是否父体层面一起变差', '过半子体毛利止跌');
     if (prevRevenue >= 200 && revenue <= prevRevenue * 0.7)
         add(signals, '销售', '父体销售额下降', 2,
-            '父体销售额 ' + usd(prevRevenue) + ' → ' + usd(revenue),
+            '父体销售额 ' + salesUsd(prevRevenue) + ' → ' + salesUsd(revenue),
             '拆主销子体的销量、售价和可售天数', '父体销售额回到上期 90% 以上');
     if (prevUnits >= 20 && units <= prevUnits * 0.7)
         add(signals, '销售', '父体销量下降', 2,
@@ -88,7 +93,7 @@ export function judgeParent(children: Diagnosis[]) {
             '按子体拆广告花费，先停低产出投放', '父体 ACOS 降到 45% 以下且毛利不降');
     if (prevSpend >= 20 && spend >= prevSpend * 1.3 && delta != null && delta < 0)
         add(signals, '广告', '父体加投但毛利下降', 2,
-            '广告费 ' + usd(prevSpend) + ' → ' + usd(spend) + ' · 毛利减少 ' + usd(delta),
+            '广告费 ' + usd(prevSpend) + ' → ' + usd(spend) + ' · 毛利减少 ' + salesUsd(delta),
             '核对新增花费落在哪些子体，以及有没有带来订单', '广告花费回落后毛利不再继续下降');
     if (tight[0] && revenue > 0 && tight[0].now.revenue / revenue >= 0.3)
         add(signals, '库存', '主力子体库存紧张', (tight[0].cover ?? 99) < 7 ? 1 : 2,
@@ -96,7 +101,7 @@ export function judgeParent(children: Diagnosis[]) {
             '先保这个主力子体的在途和补货，暂缓继续放量', '主力子体可售覆盖回到 14 天以上');
     if (delta != null && delta > 0 && processKids.length)
         add(signals, '毛利', '毛利增长仍有过程异常', 2,
-            '父体毛利增加 ' + usd(delta) + ' · 仍有 ' + processKids.length + ' 个子体过程异常',
+            '父体毛利增加 ' + salesUsd(delta) + ' · 仍有 ' + processKids.length + ' 个子体过程异常',
             '利润在涨也要处理转化、广告或库存隐患', '过程异常子体清零，毛利不回吐');
     if (processKids.length >= 2)
         add(signals, processKids[0].signals.find(s => processTopics.has(s.topic))?.topic || '流量', '多个子体过程异常', 2,

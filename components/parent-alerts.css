@@ -24,7 +24,7 @@
 .pa-table td:nth-child(10){min-width:175px;white-space:normal;text-align:left}
 .pa-table td:nth-child(10) button.od-tag{display:inline-flex;margin:2px}
 .tl-deviations{display:grid;gap:6px;padding:2px 16px 15px}
-.od .tl-deviations button{display:grid;grid-template-columns:minmax(80px,1fr) 1.4fr minmax(80px,.72fr);text-align:left;padding:6px 0;font-size:13px}
+.od .tl-deviations button{display:grid;grid-template-columns:minmax(148px,1.2fr) 1.4fr minmax(80px,.72fr);text-align:left;padding:6px 0;font-size:13px}
 .tl-deviations b{text-align:right}.tl-deviations>button:hover{background:var(--wash)}
 .tl-deviations i{position:relative;display:block;height:14px;background:linear-gradient(90deg,transparent 49.7%,var(--border) 49.7% 50.3%,transparent 50.3%)}
 .tl-deviations i i{position:absolute;height:9px;top:2px;border-radius:3px}

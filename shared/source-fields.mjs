@@ -58,7 +58,7 @@ const inventory=[
     ['FBA 可售','fulfillable','afn_fulfillable_quantity'],['预留','reserved','afn_reserved_quantity'],
     ['实际在途','inbound_shipped','afn_inbound_shipped_quantity'],['入库中','inbound_receiving','afn_inbound_receiving_quantity'],
     ['待发货','inbound_working','afn_inbound_working_quantity'],['调查中','researching','afn_researching_quantity'],
-    ['不可售','unsellable','afn_unsellable_quantity'],['在仓合计','total_onhand','total_onhand_quantity | quantity'],
+    ['不可售','unsellable','afn_unsellable_quantity'],['在仓合计','total_onhand','total_onhand_quantity | quantity | total'],
     ['历史供应天数','days_of_supply','historical_days_of_supply'],['售罄率','sell_through','sell_through'],
     ['库存健康','health','fba_inventory_level_health_status | warn_status_name'],
     ['单位成本','unit_cost','cg_price | quantity_price'],['库存总成本','total_cost','total_cost | total_amount'],
@@ -78,6 +78,7 @@ const extra=[
     ['op','商品图片关联品名','local_name','price_list[0].local_name | local_name | price_list[0].item_name'],
     ['pp','排名日期','rank_date','rdate'],['pp','父体回退','parent_asin','parent_asin'],
     ['pp','品名回退','product_name','local_name'],
+    ['pp','SKU','sku','price_list[].local_sku'],['pp','MSKU','msku','price_list[].seller_sku'],
     ['pp','访问量分端回退','sessions','sessions + sessions_mobile'],['pp','浏览量分端回退','page_views','page_views + page_views_mobile'],
     ...inventory.map(row=>['inv',...row])
 ];

@@ -34,7 +34,10 @@
 .ds-bars>*>span,.ds-facts>div{justify-content:space-between;flex-wrap:wrap}
 .ds-bars>*>i,.ds-stack>div>div{height:7px;display:flex;background:var(--soft);border-radius:4px;overflow:hidden}
 .ds-bars i i{border-radius:inherit}
-.ds-bars b,.ds-stack>div>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-bars b,.ds-stack>div>span,.ds-stack>div>.ds-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-bars>*>span>span.inline-flex,.ds-stack>div>.ds-name>span.inline-flex{display:inline-flex;min-width:32px;max-width:32px;flex-shrink:0}
+.ds-bars>*>span>b{min-width:0;flex:1;text-align:left}
+.ds-stack>div>.ds-name{display:flex;align-items:center;gap:8px;min-width:0}
 .ds-stack{max-height:465px;overflow:auto;flex:0 1 auto;justify-content:flex-start;font-size:13px}
 .ds-stack>div>div{flex:1;height:14px;min-width:70px}
 .ds-stack>div>span{width:30%;max-width:200px}

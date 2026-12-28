@@ -11,7 +11,9 @@ const METRIC_LABEL: Record<Metric, string> = {
 };
 
 const money = (value: number) =>
-    Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万` : value.toFixed(0);
+    Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万`
+        : Math.abs(value) < 10 ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+        : value.toFixed(0);
 
 /**
  * 多维对比矩阵：行 = ASIN，列 = 日期，格子颜色 = 指标高低。

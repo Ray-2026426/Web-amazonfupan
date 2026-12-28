@@ -13,6 +13,7 @@
 .ws-find{flex:1;min-width:0;color:var(--tl-muted)}
 .ws-find input{flex:1;min-width:0;outline:none;background:transparent;color:var(--tl-ink)}
 .ws-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:50;min-width:220px;max-height:320px;overflow:auto;background:var(--tl-card);border:1px solid var(--tl-line);border-radius:12px;box-shadow:var(--tl-pop);padding:8px}
+.ws-menu.ws-menu-up{top:auto;bottom:calc(100% + 6px)}
 .ws-search{display:flex;align-items:center;gap:6px;border:1px solid var(--tl-line);border-radius:8px;padding:6px 8px;margin-bottom:6px;color:var(--tl-muted)}
 .ws-search input{flex:1;min-width:0;outline:none;background:transparent;color:var(--tl-ink)}
 .ws-all,.ws-fields button{width:100%;justify-content:flex-start}
@@ -25,10 +26,10 @@
 .ws-bar button{border-radius:7px;min-height:32px;padding:4px 9px;gap:5px;text-align:left;overflow-wrap:anywhere}
 .ws-bar button:enabled:hover,.ws-filter{color:var(--tl-deep);background:var(--tl-hover)}
 .ws-bar button:disabled{font-weight:650;color:var(--tl-ink);cursor:default}
-.ws-dialog{margin:auto;background:var(--tl-card);color:var(--tl-ink);border:1px solid var(--tl-line);border-radius:12px;width:min(760px,96vw);max-height:92dvh;overflow:visible;box-shadow:var(--tl-pop);font-size:13px}
+.ws-dialog{margin:auto;background:var(--tl-card);color:var(--tl-ink);border:1px solid var(--tl-line);border-radius:12px;width:min(1080px,96vw);max-height:none;overflow:visible;box-shadow:var(--tl-pop);font-size:13px}
 .ws-dialog::backdrop{background:#1e1a394d}
 .ws-dialog>div{overflow:visible}
-.ws-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 18px;padding:20px 20px 8px}
+.ws-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 20px;padding:24px 24px 12px}
 .ws-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--tl-ink);font-size:13px}
 .ws-field>span{color:var(--tl-body)}
 .ws-field .ws-drop{width:100%}
@@ -37,7 +38,8 @@
 .ws-dialog .ws-field .ws-drop>button em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ws-dialog .ws-field .ws-drop>button b{flex-shrink:0;font-weight:500;color:var(--tl-muted);background:var(--tl-soft);border-radius:4px;padding:0 5px}
 .ws-dialog .ws-field .ws-drop>button svg{margin-left:auto;flex-shrink:0;color:var(--tl-muted)}
-.ws-dialog .ws-field .ws-menu{width:100%;min-width:0;max-height:260px;z-index:60}
+.ws-dialog .ws-field .ws-menu{width:max(100%,280px);min-width:0;max-height:min(480px,calc(100dvh - 24px));z-index:60}
+.ws-dialog .ws-options{max-height:none;overflow:visible}
 .ws-dialog footer{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:14px 20px 16px;border-top:1px solid var(--tl-line);margin-top:12px}
 .ws-actions{margin-left:auto}
 .ws-actions button{min-height:32px;padding:4px 14px;border:1px solid var(--tl-line);border-radius:8px;background:var(--tl-card)}
@@ -57,5 +59,5 @@
   .ws-dialog button{min-height:36px}
 }
 
-.od .ws-bar .ws-dialog{width:min(760px,96vw);padding:0;border-radius:12px}
+.od .ws-bar .ws-dialog,.od dialog.ws-dialog{width:min(1080px,96vw);padding:0;border-radius:12px;overflow:visible;overflow-y:visible;max-height:none}
 .od .ws-field input[type=checkbox]{min-height:0;width:15px;flex:0 0 15px}

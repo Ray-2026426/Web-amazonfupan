@@ -5,7 +5,7 @@ import {ChevronRight,ChevronLeft,ArrowDownUp,Download,ArrowUpRight,ChevronDown} 
 import {breakdown,sumRows,comparisonAt,dimensions,identity,measures,profitDrivers,groupProfitDrivers,reconcile,type AnalysisData,type Contribution,type Dimension,type Measure} from '../utils/contribution';
 import type {TargetRow} from '../types';
 import type {Diagnosis} from '../utils/signals';
-import {formatDate} from '../utils';
+import {formatDate,formatSalesProfitNumber} from '../utils';
 
 export function AnalysisDownload(options:import('../utils/analysisExport').Options) {
     const [busy,setBusy]=useState(false);
@@ -28,8 +28,10 @@ export function AnalysisDownload(options:import('../utils/analysisExport').Optio
 }
 
 const moneyFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+const moneyText=(v:number,field:Measure)=>field==='sales_quantity'||field==='ad_spend'
+    ?moneyFormat.format(v):formatSalesProfitNumber(v);
 export const amount=(v:number|null,field:Measure='gross_profit',signed=false)=>v==null||!Number.isFinite(v)?'—':
-    (v<-.00499?'−':signed&&v>.00499?'+':'')+(field==='sales_quantity'?'':'$')+moneyFormat.format(Math.abs(v));
+    (v<-.00499?'−':signed&&v>.00499?'+':'')+(field==='sales_quantity'?'':'$')+moneyText(Math.abs(v),field);
 export const percent=(v:number|null,signed=false)=>v==null?'—':(v>0&&signed?'+':'')+(v*100).toFixed(1)+'%';
 export const tone=(v:number|null)=>v==null||Math.abs(v)<.005?'':v<0?'od-bad':'od-good';
 function ChangeCell({value,field}:{value:ReturnType<typeof comparisonAt>;field:Measure}){

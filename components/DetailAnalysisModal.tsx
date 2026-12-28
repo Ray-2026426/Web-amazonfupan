@@ -2184,7 +2184,7 @@ export const DetailAnalysisModal: React.FC<DetailAnalysisModalProps> = ({
                             className="flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <Copy className="h-4 w-4" />
-                            {copyFeishuHint === 'ok' ? '已复制' : copyFeishuHint === 'err' ? '复制失败' : '复制表格（飞书）'}
+                            {copyFeishuHint === 'ok' ? '已复制' : copyFeishuHint === 'err' ? '复制失败' : '复制'}
                         </button>
                         <button type="button" onClick={onClose} className="rounded-full p-2 transition-colors hover:bg-slate-700">
                             <X className="h-6 w-6 text-slate-300" />

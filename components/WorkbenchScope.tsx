@@ -88,8 +88,26 @@ function FieldSelect({label,values,options,onChange}:{label:string;values:string
     const [open,setOpen]=useState(false);
     const [query,setQuery]=useState('');
     const [limit,more]=useState(80);
+    const menuRef=useRef<HTMLDivElement>(null);
     const close=()=>{setOpen(false);setQuery('');more(80)};
     const ref=useClose(open,close);
+    useEffect(()=>{
+        if(!open)return;
+        const place=()=>{
+            const menu=menuRef.current;
+            const button=menu?.parentElement?.querySelector(':scope > button');
+            if(!menu||!(button instanceof HTMLElement))return;
+            const rect=button.getBoundingClientRect();
+            const below=window.innerHeight-rect.bottom-16;
+            const above=rect.top-16;
+            const up=below<420&&above>below;
+            menu.classList.toggle('ws-menu-up',up);
+            menu.style.maxHeight=Math.max(180,Math.min(480,up?above:below))+'px';
+        };
+        place();
+        window.addEventListener('resize',place);
+        return()=>window.removeEventListener('resize',place);
+    },[open]);
     useEffect(()=>{
         if(!open)return;
         const onKey=(event:KeyboardEvent)=>{
@@ -111,7 +129,7 @@ function FieldSelect({label,values,options,onChange}:{label:string;values:string
                 {selected.length?<><em>{selected[0]}</em>{selected.length>1&&<b>+{selected.length-1}</b>}</>:null}
                 <ChevronDown size={14}/>
             </button>
-            {open&&<div className="ws-menu" role="listbox" aria-label={label}>
+            {open&&<div className="ws-menu" role="listbox" aria-label={label} ref={menuRef}>
                 <label className="ws-search"><Search size={14}/><input type="search" autoFocus value={query} placeholder={'搜索'+label} onChange={e=>{setQuery(e.target.value);more(80)}}/></label>
                 <button type="button" className="ws-all" onClick={()=>onChange([])}>不限{label}</button>
                 {needle&&matches.length>0&&<button type="button" className="ws-all" onClick={()=>onChange(matches.map(([v])=>v))}>仅选搜索结果 ({matches.length})</button>}

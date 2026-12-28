@@ -757,7 +757,7 @@ export const ProfitSimulatorModal: React.FC<ProfitSimulatorModalProps> = ({ isOp
                                 <div className="text-xs text-slate-400 mt-2 font-mono">
                                     {mode === 'single' 
                                         ? `${formatPrice(summaryData.grossProfit, selectedCountry)} / unit`
-                                        : `总预估毛利: ${formatMoney(summaryData.grossProfit, selectedCountry)}`
+                                        : `总预估毛利: ${formatMoneyNoDecimals(summaryData.grossProfit, selectedCountry)}`
                                     }
                                 </div>
                             </div>
@@ -790,7 +790,7 @@ export const ProfitSimulatorModal: React.FC<ProfitSimulatorModalProps> = ({ isOp
                                     <div className="pt-4 mt-4 border-t border-slate-100">
                                         <div className="flex justify-between items-center text-xs text-slate-500 mb-1">
                                             <span>总预估营收</span>
-                                            <span className="font-mono font-bold text-slate-700">{formatMoney(summaryData.totalRevenue, selectedCountry)}</span>
+                                            <span className="font-mono font-bold text-slate-700">{formatMoneyNoDecimals(summaryData.totalRevenue, selectedCountry)}</span>
                                         </div>
                                     </div>
                                 )}

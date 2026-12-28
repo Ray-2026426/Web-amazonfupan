@@ -3,7 +3,7 @@ import {fetchReportPages,readPatchDay,retryTransient,validateRunMode} from './re
 import {orderIdentity,fetchByShop} from './sales-checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_FIELD_PATHS, extractProductLinks, hasMeaningfulCost, mergeOrderProfit, resolveField, toCostOnlyRow, toDataRow, validateSnapshot } from './mapper.mjs';
+import { DEFAULT_FIELD_PATHS, extractProductLinks, hasMeaningfulCost, mergeOrderProfit, resolveField, storageAmount, toCostOnlyRow, toDataRow, validateSnapshot } from './mapper.mjs';
 import { authorized, isValidDate, rangeParts, rowsForRange, splitRange } from '../../serverless/supabase.js';
 import adminHandler from '../../api/admin.js';
 import exportHandler from '../../api/export.js';
@@ -166,6 +166,7 @@ test('映射路径解析支持数组、下标、层级与按销量取最大', ()
   assert.equal(DEFAULT_FIELD_PATHS.sub_rank, 'pp.small_cate_rank[0].rank');
   assert.equal(DEFAULT_FIELD_PATHS.gross_profit, 'op.gross_profit');
   assert.equal(DEFAULT_FIELD_PATHS.sales_amount, 'pp.amount');
+  assert.equal(DEFAULT_FIELD_PATHS.storage_fee, 'op.total_stock_fee');
 });
 
 test('数值字段也走映射：pp 取产品表现，op 取订单利润并取绝对值', () => {
@@ -226,6 +227,44 @@ test('全零成本的 ASIN 不补行；补行后日毛利合计与订单利润�
     }
   }
   assert.equal(total, 6);
+});
+
+test('仓储费用取领星仓储费合计，长期仓储不能漏掉', () => {
+  assert.equal(storageAmount({ fba_storage_fee: -3.28, shared_long_term_storage_fee: -43.22, total_stock_fee: -46.50 }), -46.50);
+  assert.equal(storageAmount({ fba_storage_fee: -3.28, shared_long_term_storage_fee: -43.22 }), -46.50);
+  const costs = mergeOrderProfit([{
+    sids: [1], price_list: [{ asin: 'A' }],
+    fba_storage_fee: -3.28, shared_fba_storage_fee: 0, shared_long_term_storage_fee: -43.22, total_stock_fee: -46.50,
+  }]);
+  assert.equal(costs.get('1|A').total_stock_fee, 46.50);
+  assert.equal(costs.get('1|A').fba_storage_fee, 46.50);
+  const mapped = toDataRow({
+    date: '2026-12-19', shop: { id: 1, name: '店' }, row: { asin: 'A', amount: 10 }, cost: costs.get('1|A'),
+  });
+  assert.equal(mapped.storage_fee, 46.50);
+  const legacyMap = toDataRow({
+    date: '2026-12-19', shop: { id: 1, name: '店' }, row: { asin: 'A', amount: 10 }, cost: costs.get('1|A'),
+    fieldMap: { storage_fee: 'op.fba_storage_fee' },
+  });
+  assert.equal(legacyMap.storage_fee, 46.50);
+  assert.equal(hasMeaningfulCost({ total_stock_fee: -1.2 }), true);
+});
+
+test('产品表现补上 SKU/MSKU，流量未回填时自然点击不保留负数', () => {
+  const row = toDataRow({
+    date: '2026-12-24', shop: { id: 4346, name: '店', country: '美国' },
+    row: {
+      asin: 'B0CPL5MRXY', volume: 238, amount: 999.6, sessions_total: 0, nature_click: -79, clicks: 79,
+      price_list: [
+        { volume: 0, local_sku: 'OLD', seller_sku: 'OLD-MSKU', local_name: '旧' },
+        { volume: 238, local_sku: 'GJ-RingSizer-BeltF-US-BK-1pcs', seller_sku: 'Meo-us-ringsizer-1-lens', local_name: '戒指条' },
+      ],
+    },
+  });
+  assert.equal(row.sku, 'GJ-RingSizer-BeltF-US-BK-1pcs');
+  assert.equal(row.msku, 'Meo-us-ringsizer-1-lens');
+  assert.equal(row.natural_clicks, 0);
+  assert.equal(row.sessions_status, 'pending');
 });
 
 test('FBA 国际运费单独归集，供看板「毛利修正」使用', () => {
@@ -527,7 +566,7 @@ test('product image lookup validates and deduplicates ASINs before querying Supa
 });
 
 test('库存快照按 MSKU、ASIN 和 FNSKU 区分，属性冲突不得取最大一行',async()=>{
- const {inventoryIdentity,distinctInventory}=await import('./stock-identity.mjs');
+ const {inventoryIdentity,distinctInventory,inventoryOnHand}=await import('./stock-identity.mjs');
  const item={sku:'LOCAL',seller_sku:'SELLER',asin:'A',fnsku:'1',product_brand_text:'Brand'};
  const row={sid:'1',...inventoryIdentity(item,{country:'美国'}),fulfillable:3};
  assert.equal(row.msku,'SELLER');
@@ -536,6 +575,8 @@ test('库存快照按 MSKU、ASIN 和 FNSKU 区分，属性冲突不得取最大
  assert.equal(result.length,2);assert.equal(result[0].expected_rows,2);
  assert.throws(()=>distinctInventory([row,other],false));
  assert.throws(()=>distinctInventory([row,{...row,fulfillable:5}],true));
+ assert.equal(inventoryOnHand({total_onhand_quantity:0,quantity:0,total:229,afn_fulfillable_quantity:229}),229);
+ assert.equal(inventoryOnHand({total_onhand_quantity:0,quantity:0,total:0,afn_fulfillable_quantity:6,afn_reserved_quantity:1}),7);
 });
 test('库存接口固定日期，跨过旧的 20000 行上限并拒绝未写完的快照',async()=>{
  const handler=(await import('../../api/inventory.js')).default;

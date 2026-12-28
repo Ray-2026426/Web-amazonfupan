@@ -10,6 +10,7 @@ import {ProductImageThumb} from './ProductImageThumb';
 import { productList, trafficReady } from '../utils/workbench';
 import './operating-desk.css';
 import {ParentAlerts} from './ParentAlerts';
+import Asin360Board from './Asin360Board';
 import ManagementCockpit,{useCockpitControls} from './ManagementCockpit';
 import {breakdown,type AnalysisData} from '../utils/contribution';
 import type {InventoryRow, RefundRow, ReviewRow, SearchTermRow} from '../types';
@@ -17,6 +18,7 @@ import './contribution.css';
 import ProductEvidence,{type EvidenceProps} from './ProductEvidence';
 import {periodJournal,readJournal} from '../utils/evidence';
 import {amount} from './ContributionBoard';
+import {cashExact} from './DeskCharts';
 
 function CopyAsin({asin}:{asin:string}) {
     const [state,setState]=useState<'done'|'manual'>();
@@ -73,7 +75,7 @@ function Detail({p,period,close,drill,context,imageLookup}:{context:Omit<Evidenc
         ['销售额',cash(n.revenue)],['毛利额',p.hasProfit?cash(n.profit):'—'],['毛利率',p.hasProfit?pct(ratio(n.profit,n.revenue)):'—'],['退款金额占比',pct(p.refund)],
         ['Sessions',visits(p)],['订单量',n.noOrders?'—':num(n.orders)],['订单 CVR',pct(p.cvr)],['可售天数',daysLeft(p)],
         ['广告花费',cash(n.spend)],['广告销售',p.ads?cash(n.adSales):'—'],['广告单',p.ads?num(n.adOrders):'—'],['广告 CVR',pct(p.adCvr)],
-        ['ACOS',pct(p.acos)],['TACOS',pct(p.tacos)],['CTR',pct(p.ctr)],['CPC',cash(p.cpc)],
+        ['ACOS',pct(p.acos)],['TACOS',pct(p.tacos)],['CTR',pct(p.ctr)],['CPC',cashExact(p.cpc)],
         ['评分',score(p)],['评论快照',r.review_count?num(r.review_count):'—'],['大类排名',rank?.bsr_rank?'#'+num(rank.bsr_rank):'—'],['小类排名',rank?.sub_rank?'#'+num(rank.sub_rank):'—']
     ];
     return <dialog className="od-detail" ref={showDialog} onCancel={close} aria-label="商品诊断">
@@ -161,6 +163,7 @@ export default function OperatingDesk({historySource,firstScreen,source,correcte
         </>:<>
             <div className="od-between"><small>{version} · {period}</small></div>
             {scopeBar}
+            <Asin360Board rows={data.currentRows} grain={data.grain} start={filters.startDate} end={end} imageLookup={imageLookup} filters={filters}/>
             <ParentAlerts items={all} imageLookup={imageLookup} open={setDetail} />
             {rules}
         </>}

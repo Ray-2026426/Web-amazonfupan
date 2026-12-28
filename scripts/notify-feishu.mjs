@@ -33,7 +33,9 @@ async function get(path) {
 
 const money = (value) => {
     const n = Number(value) || 0;
-    return Math.abs(n) >= 10000 ? `${(n / 10000).toFixed(1)} 万` : n.toFixed(0);
+    if (Math.abs(n) >= 10000) return `${(n / 10000).toFixed(1)} 万`;
+    if (Math.abs(n) < 10) return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    return n.toFixed(0);
 };
 const pct = (value) => `${((Number(value) || 0) * 100).toFixed(1)}%`;
 

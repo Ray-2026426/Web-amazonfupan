@@ -7,6 +7,23 @@ export function inventoryIdentity(item,shop){
       country:clean(shop.country)||null,brand:clean(item.product_brand_text)||null};
 }
 
+const qty = (value) => {
+    const n = Number(String(value ?? '').replace(/,/g, ''));
+    return Number.isFinite(n) ? n : 0;
+};
+
+/** 领星常把 total_onhand_quantity / quantity 留 0，真实在仓数在 total。 */
+export function inventoryOnHand(item) {
+    for (const key of ['total_onhand_quantity', 'quantity', 'total']) {
+        const value = qty(item?.[key]);
+        if (value) return value;
+    }
+    return qty(item?.afn_fulfillable_quantity) + qty(item?.afn_reserved_quantity)
+        + qty(item?.afn_inbound_shipped_quantity) + qty(item?.afn_inbound_receiving_quantity)
+        + qty(item?.afn_inbound_working_quantity) + qty(item?.afn_researching_quantity)
+        + qty(item?.afn_unsellable_quantity);
+}
+
 export function distinctInventory(rows,extended){
     const unique=new Map();
     for(const row of rows){

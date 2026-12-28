@@ -59,7 +59,9 @@ export type RadarReport = {
 const safe = (value: number | null | undefined) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`;
-const money = (value: number) => (Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)} 万` : value.toFixed(0));
+const money = (value: number) => (Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)} 万`
+    : Math.abs(value) < 10 ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+    : value.toFixed(0));
 
 type Side = { label: string; data: AggregatedData | null };
 
