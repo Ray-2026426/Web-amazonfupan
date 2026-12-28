@@ -1,4 +1,4 @@
-import { respond } from '../serverless/supabase.js';
+import { respond } from './supabase.js';
 
 /**
  * 区间聚合（服务端算好再返回），支持维度筛选条件下推。

@@ -1,4 +1,4 @@
-import { respond } from '../serverless/supabase.js';
+import { respond } from './supabase.js';
 import { fetchTopic } from '../scripts/topic-report.mjs';
 
 export default function handler(req, res) {

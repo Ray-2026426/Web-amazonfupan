@@ -1,4 +1,4 @@
-import { respond } from '../serverless/supabase.js';
+import { respond } from './supabase.js';
 import { fetchCampaignLines } from '../scripts/campaign-report.mjs';
 
 export default function handler(req, res) {

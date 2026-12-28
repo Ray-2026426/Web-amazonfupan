@@ -1,4 +1,9 @@
 {
+  "rewrites": [
+    { "source": "/api/aggregate", "destination": "/api/reports?__report=aggregate" },
+    { "source": "/api/campaigns", "destination": "/api/reports?__report=campaigns" },
+    { "source": "/api/topic", "destination": "/api/reports?__report=topic" }
+  ],
   "headers": [
     {
       "source": "/index.html",
