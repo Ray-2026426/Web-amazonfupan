@@ -663,6 +663,30 @@ test('店铺分页偶发缺总数时重取，非瞬时错误立即停止',async(
   assert.deepEqual(waits,[1]);
   await assert.rejects(()=>retryTransient(async()=>{throw Error('店铺参数无效')},{wait:async()=>{}}),/店铺参数无效/);
 });
+test('订单利润逐店回补仅重试失败店铺，重试前的页不计入最终金额', async () => {
+  const seen = [], waits = [];
+  const result = await fetchByShop([{id: 1}, {id: 2}], async sid => {
+    seen.push(sid);
+    if (seen.length === 2) throw Error('query_order_profit_list 分页不完整：总行数缺失或无效');
+    return { total: 1, list: [{ sid, amount: 7 }], total_sum: { amount: 7, gross_profit: 3 } };
+  }, { wait: async attempt => waits.push(attempt) });
+  assert.deepEqual(seen, ['1', '2', '2']);
+  assert.deepEqual(waits, [1]);
+  assert.equal(result.list.length, 2);
+  assert.deepEqual(result.total_sum, { amount: 14, gross_profit: 6 });
+});
+
+test('订单利润持续缺页则整轮失败，认证失败不重试', async () => {
+  for (const [message, expected] of [['分页不完整：总行数缺失或无效', 3], ['网关错误 code=102', 1]]) {
+    let count = 0;
+    await assert.rejects(fetchByShop([{id: 2}], async () => {
+      count++;
+      throw Error(message);
+    }, { wait: async () => {} }), error => error.message === message);
+    assert.equal(count, expected);
+  }
+});
+
 test('领星分页总数或汇总变化、重复行、空页未补齐均拒绝发布',async()=>{
   const run=pages=>fetchReportPages('query_product_performance_asin_lists',{},{
     call:async()=>pages.shift(),retry:async()=>{}});

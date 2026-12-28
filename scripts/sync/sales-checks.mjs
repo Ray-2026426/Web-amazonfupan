@@ -1,3 +1,5 @@
+import { retryTransient } from './retry-transient.mjs';
+
 export function valueOfAmount(input) {
     if (typeof input === 'number') return Number.isFinite(input) ? input : null;
     if (typeof input !== 'string' || !/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(input.trim())) return null;
@@ -19,7 +21,7 @@ export function orderIdentity(row) {
         shopCount:ids.size,asinCount:asins.size};
 }
 
-export async function fetchByShop(shops, fetchOne) {
+export async function fetchByShop(shops, fetchOne, retryOptions) {
     const list = [];
     const total_sum = { amount: 0, gross_profit: 0 };
     const seen = new Set();
@@ -27,7 +29,8 @@ export async function fetchByShop(shops, fetchOne) {
         const sid = String(shop.id);
         if (!shop.id || seen.has(sid)) throw new Error('订单利润店铺 ID 缺失或重复');
         seen.add(sid);
-        const part = await fetchOne(sid);
+        // 重取当前店铺的完整报表。只有取齐分页的那次才会进入归档和汇总。
+        const part = await retryTransient(() => fetchOne(sid), retryOptions);
         if (!Array.isArray(part.list) || Number(part.total ?? part.list.length) !== part.list.length)
             throw new Error('订单利润逐店明细不完整');
         for(const row of part.list){

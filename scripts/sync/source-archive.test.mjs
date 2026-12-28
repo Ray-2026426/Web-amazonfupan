@@ -141,7 +141,7 @@ test('实际日同步和库存脚本对接模拟 MCP，过滤前归档三类返�
     const dir=mkdtempSync(join(tmpdir(),'telos-sync-'));
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     for(const f of ['shared/field-mapping.mjs','shared/source-fields.mjs','shared/asin.mjs','serverless/source-store.js',
-        'scripts/lingxing-client.mjs',...['run','report-pages','report-params','sales-checks','mapper','source-archive','inventory','stock-identity','cleanup-archives'].map(n=>'scripts/sync/'+n+'.mjs')]){
+        'scripts/lingxing-client.mjs',...['run','report-pages','retry-transient','report-params','sales-checks','mapper','source-archive','inventory','stock-identity','cleanup-archives'].map(n=>'scripts/sync/'+n+'.mjs')]){
         mkdirSync(dirname(join(dir,f)),{recursive:true});copyFileSync(new URL('../../'+f,import.meta.url),join(dir,f));
     }
     writeFileSync(join(dir,'package.json'),'{"type":"module"}');
