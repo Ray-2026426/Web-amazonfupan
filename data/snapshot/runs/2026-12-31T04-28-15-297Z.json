@@ -1,0 +1,48 @@
+{
+  "at": "2026-12-31T04:54:56.462Z",
+  "range": {
+    "from": "2026-12-28",
+    "to": "2026-12-30"
+  },
+  "days": 3,
+  "rowsAdded": 4417,
+  "rowsTotal": 4417,
+  "bytes": 8923686,
+  "costMatchRate": 0.784,
+  "failedShopCalls": 0,
+  "warnings": [],
+  "mcpCalls": 489,
+  "durationMs": 1650243,
+  "currency": "USD",
+  "report": {
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "zeroFiltered": 136364,
+    "costMatchRate": 0.7842426986642518,
+    "negativeShare": 0.57889970568259,
+    "reconciliations": [
+      {
+        "date": "2026-12-28",
+        "expectedGrossProfit": 2486.67,
+        "actualGrossProfit": 2486.929999999988,
+        "expectedAmount": 26946.12,
+        "actualAmount": 29111.65000000002
+      },
+      {
+        "date": "2026-12-29",
+        "expectedGrossProfit": 2047.02,
+        "actualGrossProfit": 2047.3099999999872,
+        "expectedAmount": 26123.42,
+        "actualAmount": 28272.770000000026
+      },
+      {
+        "date": "2026-12-30",
+        "expectedGrossProfit": 2375.17,
+        "actualGrossProfit": 2375.3999999999846,
+        "expectedAmount": 22742.34,
+        "actualAmount": 24702.85000000001
+      }
+    ]
+  }
+}
