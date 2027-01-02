@@ -90,23 +90,24 @@
     "2026-12-28",
     "2026-12-29",
     "2026-12-30",
-    "2026-12-31"
+    "2026-12-31",
+    "2027-01-01"
   ],
   "lastRun": {
-    "at": "2027-01-01T18:36:28.636Z",
+    "at": "2027-01-02T04:38:20.212Z",
     "range": {
-      "from": "2026-12-29",
-      "to": "2026-12-31"
+      "from": "2026-12-30",
+      "to": "2027-01-01"
     },
     "days": 3,
-    "rowsAdded": 4511,
-    "rowsTotal": 4511,
-    "bytes": 9065765,
-    "costMatchRate": 0.763,
+    "rowsAdded": 3955,
+    "rowsTotal": 3955,
+    "bytes": 9165866,
+    "costMatchRate": 0.739,
     "failedShopCalls": 0,
     "warnings": [],
-    "mcpCalls": 489,
-    "durationMs": 1824344
+    "mcpCalls": 487,
+    "durationMs": 1659669
   },
   "currency": "USD"
 }
